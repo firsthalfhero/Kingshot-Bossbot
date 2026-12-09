@@ -1,0 +1,40 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    name: tests
+    # The code uses ctypes and Windows creation flags, so the suite needs Windows.
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-ci.txt
+      - name: Install
+        run: |
+          python -m pip install -r requirements.txt -r requirements-ci.txt
+      # Some status-page tests build "now" from the machine's local time and compare it with +10:00
+      # timestamps (the bot's home zone); the runner is UTC, so match the zone (Brisbane: +10, no DST).
+      - name: Set time zone
+        run: tzutil /s "E. Australia Standard Time"
+      - name: Full test suite
+        run: python -m pytest -q -p no:cacheprovider -rs -n auto

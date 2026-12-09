@@ -1,0 +1,19 @@
+# Machine-specific settings. Copy this file to `local.yml` (untracked, listed in .gitignore) and fill it in.
+# Nothing here is ever committed. A missing file or a missing key just switches that feature off.
+
+# Remote notification of the supervisor's reports: the supervisor runs `ssh <ssh_host> <command>`.
+# Both keys are required; `{msg}` in the command is replaced by the report text (plain ASCII).
+# Without them no notification is sent (the supervisor logs that once).
+notify:
+  ssh_host: "<notify-ssh-host>"
+  command: "<remote shell command that delivers the message, containing {msg}>"
+
+# The BlueStacks window title of the bot's own instance (emulator recovery). Required for recovery: without it
+# the bot refuses to restart BlueStacks (it never guesses a title).
+recovery:
+  window_title: "<bluestacks-instance-title>"
+
+# Documentation only (the code does not read these): where people reach the status page on the LAN, and
+# the path of the main checkout that the running bot reads.
+status_page_url: "http://<status-page-host>:8765/"
+live_checkout: "<path of the main checkout on the bot PC>"

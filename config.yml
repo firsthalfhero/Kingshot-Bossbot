@@ -1,0 +1,119 @@
+﻿# Kingshot bot configuration. Unknown keys are rejected.
+# There is no dry-run/live setting here: the bot is dry-run unless you pass --live.
+# Relative paths are relative to this file's folder.
+adb:
+  path: 'C:\Program Files\BlueStacks_nxt\HD-Adb.exe'
+  serial: "127.0.0.1:5575"
+
+game:
+  package: com.run.tower.defense
+
+safety:
+  max_taps_per_cycle: 50
+  max_taps_per_hour: 200
+  stop_file: STOP          # create this file to stop the bot
+
+scheduling:
+  fallback_recheck_minutes: 30     # when no end time is known / a read failed
+  busy_recheck_minutes: 15         # while something is busy, peek this often: alliance help shortens timers,
+                                   # so a recorded end time is the LATEST it can finish (0 = trust it)
+  not_home_retry_minutes: 5        # after failing to get back to the city, retry in this long, doubling each
+                                   # consecutive failure up to fallback_recheck_minutes (5, 10, 20, 30)
+  wake_jitter_seconds: [20, 90]    # random extra delay added to each wake-up
+  min_sleep_seconds: 60
+  disconnected_backoff_minutes: 60 # only used when the Reconnect button cannot be found (see reconnect:)
+  observe_interval_minutes: 5      # --observe-only cycle spacing
+
+tasks:
+  construction:
+    enabled: true
+    max_attempts_per_slot: 2
+    replenish: true                # use "Replenish All" (backpack items) on a shortfall
+    max_replenish_per_day: 10      # cap on Replenish All taps per day (0 = never)
+    max_furniture_per_day: 100     # hard brake on furniture-Upgrade holds/taps per day on House-style sheets (0 = never)
+    max_furniture_holds_per_run: 6 # furniture holds (+ fallback taps) in one construction run (0 = never)
+  troop_training:
+    enabled: true                  # keeps idle/completed troop rows training (set false to stop it)
+    infantry: true                 # keep each troop type busy; set false to leave one alone
+    cavalry: true
+    archer: true
+    max_attempts_per_type: 1       # tries per idle type per cycle; a retry re-reads the panel
+    promote: true                  # promote the lowest promotable tier instead of training new troops.
+                                   # (the game remembers the selected tier; train_top_tier below re-selects the top one)
+    replenish: true                # short of resources: Replenish All from the bag (never gems), then retry
+    max_replenish_per_day: 5       # Replenish All uses per day for training and promotion (own counter)
+    promote_max_tier: 3            # business rule: a camp visit either promotes or trains, never both.
+                                   # Promote the lowest tier (1, then 2, then 3) until tiers 1-3 are
+                                   # empty; after that train new troops (top tier) and leave tier 4+ alone.
+    promote_min_troops: 1          # only promote a tier holding at least this many troops
+    train_top_tier: true           # before Train, select the highest tier that can be trained (the game
+                                   # remembers the last selection, so without this it can train Rookie troops)
+  tech_research:
+    enabled: true                  # first live run still pending: watch it (set false to stop it)
+    max_swipes: 12                 # bounded downward swipes on the tech tree when nothing is available on screen (0-14) PER TAB
+    tap_help: true                 # tap the teal Help button once after a research starts
+    max_replenish_per_day: 3       # Replenish All taps per day on a short research cost, own counter (construction has its own) (0 = never)
+    tabs: [growth, economy, battle]  # trees tried in this order until one research starts (battle = War tree)
+  auto_join:
+    enabled: true
+    rearm_threshold_minutes: 60
+    expected_full_hours: 8
+    verify_tolerance_minutes: 15   # re-arm counts only if the countdown reads >= full - this
+  reward_survey:                   # look-first survey of the reward screens: navigation + screenshots only,
+    enabled: false                 # never a claim. Never run on the real game: stays off until the User approves.
+    interval_hours: 24             # run once, then not again for this long
+    visit_recruit: true            # also open the Advanced / Epic recruit screens (look only)
+  # Reward collectors (goal 3, Stage 2): all OFF, none has run on the real game. Their claim taps are
+  # allowlisted in TapGate (approved by the User 2026-12-09, docs/REWARDS.md) but each task stays off
+  # until the User has watched a first run and approves switching it on.
+  rewards_daily_panel: {enabled: false, interval_hours: 24, max_claims_per_day: 5, recruit_free: false}
+  rewards_quests: {enabled: false, interval_hours: 24, max_claims_per_day: 12}
+  rewards_intel: {enabled: false, interval_hours: 24, max_claims_per_day: 5}
+  rewards_storehouse: {enabled: false, interval_hours: 24, max_claims_per_day: 5}
+
+reconnect:                         # "account logged in on another device" screen
+  wait_minutes: 5                  # first sight: screenshot + ALERT, no tap; tap Reconnect after this
+  kick_window_minutes: 5           # seen again this soon after a reconnect = kicked, user is playing
+  backoff_minutes: [15, 30, 60]    # waits after each kick (last value repeats), then tap directly
+  stable_minutes: 30               # connected this long without a kick resets the ladder
+  max_reconnects_per_day: 12       # Reconnect taps per local day (0 = never tap)
+  no_reconnect_file: NO_RECONNECT  # while this file exists the bot never taps Reconnect
+  load_wait_seconds: 90            # after tapping, wait up to this long for the game to load
+
+recovery:                          # automated recovery of a slow or hung emulator (never while STOP / PAUSED)
+  enabled: true                    # false = never act (no ADB reconnect, no restarts, no daily restart)
+  slow_screencap_seconds: 5.0      # a screencap slower than this counts as slow (normal is under 2 s)
+  slow_samples: 6                  # act when this many ...
+  sample_window: 10                # ... of the last this many screencaps were slow
+  timeouts_to_trigger: 3           # ... or this many adb timeouts ...
+  timeout_window_minutes: 30       # ... within this long
+  errors_to_trigger: 3             # ... or this many adb commands failed in a row (device offline)
+  cooldown_minutes: 20             # between actions; trouble after it goes one step up the ladder
+                                   # (1 reconnect ADB, 2 restart the game, 3 restart BlueStacks)
+  healthy_minutes: 60              # this long without trouble starts again at step 1
+  max_game_restarts_per_day: 4     # step 2 per local day; at a limit: red flag, no more recovery that day
+  max_emulator_restarts_per_day: 2 # step 3 per local day (the daily restart below is not counted)
+  max_emulator_launches_per_day: 3 # starts of a BlueStacks found not running (closes nothing, no cooldown)
+  preventive_restart_time: "04:30" # daily quiet restart of BlueStacks, local time, quoted; "off" disables
+  preventive_grace_minutes: 120    # bot was down at that time: still run it if no later than this
+  boot_timeout_seconds: 180        # after restarting BlueStacks, wait this long for Android
+  game_start_timeout_seconds: 60   # wait for the game to be in front before starting it once by adb
+  load_timeout_seconds: 180        # wait this long for the city after a restart
+  player_path: 'C:\Program Files\BlueStacks_nxt\HD-Player.exe'
+  instance: Pie64_2                # the bot's own BlueStacks instance (other instances are never touched)
+  # its window title is NOT here: it is machine-specific and lives in local.yml (recovery.window_title).
+  # Without it the bot refuses to restart BlueStacks. The ADB port is taken from adb.serial.
+  conf_path: 'C:\ProgramData\BlueStacks_nxt\bluestacks.conf'
+
+paths:
+  logs: logs
+  state: state.json
+  shots: logs/shots
+
+policy:
+  enabled: true                    # load policy/f2p.yaml; record every daily-cap decision in logs/decisions.jsonl
+  enforce: false                   # false = shadow: log only (a WARNING if the policy disagrees with a task's
+                                   # own cap); true = the policy's answer is used. Needs a few days of clean
+                                   # shadow logs first.
+  file: policy/f2p.yaml
+  decisions: logs/decisions.jsonl

@@ -1,0 +1,63 @@
+# Python / tooling
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Runtime state and output (never commit)
+state.json
+logs/
+STOP
+_STOP
+backup/
+ksbot.lock
+ksbot.supervisor.lock
+
+# Personal data: raw network captures (cookies/PII) and account screenshots
+captures/
+screenshots/
+user_screenshots/
+
+# Machine-specific and private (never commit)
+local.yml
+private_denylist.txt
+
+# Images and screenshots are never tracked: fixtures and templates live outside the repo (CONTRIBUTING.md)
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+*.webp
+
+# Credentials / secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*
+*secret*
+*.token
+adbkey
+adbkey.pub
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+
+NO_RECONNECT
+
+# file-sync conflict copies
+*\[conflicted*\]*
+
+# private reward assets (templates and native captures): never committed
+/private/
