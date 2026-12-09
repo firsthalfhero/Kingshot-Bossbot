@@ -29,7 +29,10 @@ def test_shipped_config_yml_loads_with_defaults():
     c = load_config(ROOT / "config.yml")
     assert c.root == ROOT
     assert c.adb.path == r"C:\Program Files\BlueStacks_nxt\HD-Adb.exe"
-    assert c == config_from_dict({}, root=ROOT)
+    # reward_survey is switched on in the shipped config for a watched first live run;
+    # everything else must stay at its default.
+    allowed = {"reward_survey": {"enabled": True}}
+    assert c == config_from_dict({"tasks": allowed}, root=ROOT)
 
 
 def test_override_and_jitter_list_becomes_tuple():

@@ -60,9 +60,9 @@ tasks:
     expected_full_hours: 8
     verify_tolerance_minutes: 15   # re-arm counts only if the countdown reads >= full - this
   reward_survey:                   # look-first survey of the reward screens: navigation + screenshots only,
-    enabled: false                 # never a claim. Never run on the real game: stays off until the User approves.
+    enabled: true                  # never a claim. ON 2026-12-10 for a watched first run (the User approved).
     interval_hours: 24             # run once, then not again for this long
-    visit_recruit: true            # also open the Advanced / Epic recruit screens (look only)
+    visit_recruit: false           # first run is navigation only: the recruit arrow taps open screens with no capture
   # Reward collectors (goal 3, Stage 2): all OFF, none has run on the real game. Their claim taps are
   # allowlisted in TapGate (approved by the User 2026-12-09, docs/REWARDS.md) but each task stays off
   # until the User has watched a first run and approves switching it on.
