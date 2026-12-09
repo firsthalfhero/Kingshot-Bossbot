@@ -277,7 +277,7 @@ class RewardSurveyConfig:
     """Look-first survey of the reward screens: navigation and screenshots only, never a claim."""
     enabled: bool = False  # never run on the real game yet: off until the User approves
     interval_hours: int = 24
-    visit_recruit: bool = True  # also open the Advanced / Epic recruit screens from the Daily tab
+    visit_recruit: bool = False  # also open the Advanced / Epic recruit screens from the Daily tab
 
     def __post_init__(self) -> None:
         if self.interval_hours < 1:

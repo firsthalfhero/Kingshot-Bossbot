@@ -24,6 +24,8 @@ rewards, so a second account becomes possible. Gems are never spent by the bot.
       refused to restart (crash loop).
 - [ ] Alerts out of the supervisor into `ksbot/alerts.py`; phone alert when the stack was down.
 - [ ] Per-account paths in the supervisor (needed before account 2).
+- [ ] Run `.\tools\install_watchdog.ps1` (sets the Kingshot watchdog scheduled task to normal priority so it can
+      restart the bot); the User must do this when they have access to the PC.
 
 ## 2. Troops
 - [x] How the T1 troops built up: the game remembers the last selected tier, so a plain Train trained
@@ -38,6 +40,9 @@ rewards, so a second account becomes possible. Gems are never spent by the bot.
 - [x] Training and promotion with a resource shortfall: Replenish All from the bag, once, capped per day (PR training-replenish; first live run still to watch).
 
 ## 3. Daily goals and rewards
+- [ ] `reward_survey` is on (`visit_recruit` off) for the first watched run (the User approved 2026-12-10). After that
+      run, its native captures (kept outside git, in `logs/shots`) are used to write regression tests, and the four
+      reward collectors are enabled one at a time with the User's approval.
 - [ ] Capture the Daily tab, the daily-reward chest and the mail/mission screens so we know the real
       checklist (the User: send screenshots, or tell me which dailies matter most).
 - [ ] Daily checklist model in `state.json`: each goal, progress, reset time (server day).
