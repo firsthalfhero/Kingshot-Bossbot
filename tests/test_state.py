@@ -103,3 +103,56 @@ def test_recovery_fields_round_trip_and_old_state_loads(tmp_path):
     old = State.from_dict({"queue_end": {}, "tasks": {}})  # a state.json from before recovery
     assert old.recovery == {} and old.device_health == {}
     assert State.from_dict({"recovery": None, "device_health": 5}).recovery == {}
+
+
+def _patch_replace(monkeypatch, fails, exc):
+    import os
+    import ksbot.state as ks
+    real, calls = os.replace, []
+
+    def fake(a, b):
+        calls.append(1)
+        if len(calls) <= fails:
+            raise exc
+        return real(a, b)
+    monkeypatch.setattr(os, "replace", fake)
+    sleeps = []
+    monkeypatch.setattr(ks.time, "sleep", sleeps.append)
+    return calls, sleeps
+
+
+def test_save_retries_a_briefly_locked_state_file(tmp_path, monkeypatch):
+    p = tmp_path / "state.json"
+    calls, sleeps = _patch_replace(monkeypatch, 2, PermissionError(13, "locked"))
+    make_state().save(p)
+    assert len(calls) == 3 and len(sleeps) == 2
+    assert State.load(p).to_dict() == make_state().to_dict()
+
+
+def test_save_gives_up_after_the_bounded_attempts(tmp_path, monkeypatch):
+    import pytest
+    import ksbot.state as ks
+    calls, sleeps = _patch_replace(monkeypatch, 99, PermissionError(13, "locked"))
+    with pytest.raises(PermissionError):
+        make_state().save(tmp_path / "state.json")
+    assert len(calls) == ks.REPLACE_ATTEMPTS
+    assert sum(sleeps) < 2
+
+
+def test_save_does_not_retry_other_oserrors(tmp_path, monkeypatch):
+    import pytest
+    calls, sleeps = _patch_replace(monkeypatch, 99, OSError(5, "disk"))
+    with pytest.raises(OSError):
+        make_state().save(tmp_path / "state.json")
+    assert len(calls) == 1 and sleeps == []
+
+
+def test_last_error_at_round_trips_and_old_files_load(tmp_path):
+    p = tmp_path / "state.json"
+    s = make_state()
+    s.last_error_at = T
+    s.save(p)
+    assert State.load(p).last_error_at == T
+    d = s.to_dict()
+    del d["last_error_at"]
+    assert State.from_dict(d).last_error_at is None

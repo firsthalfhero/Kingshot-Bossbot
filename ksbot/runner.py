@@ -280,6 +280,7 @@ class Runner:
         except Exception as e:  # noqa: BLE001 - ADB flake etc.
             self.log.exception("cycle failed before tasks: %s", e)
             st.last_error = f"{type(e).__name__}: {e}"
+            st.last_error_at = now
             self._save()
             wake = Wake(now + fallback, "device error, fallback recheck")
             if (isinstance(e, DeviceError) and self.recovery.enabled and self.live
@@ -363,6 +364,7 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             self.log.exception("returning home failed: %s", e)
             self.state.last_error = f"ensure_home: {type(e).__name__}: {e}"
+            self.state.last_error_at = now
             self._save()
             return Wake(now + fallback, "device error, fallback recheck")
 
@@ -409,6 +411,7 @@ class Runner:
             rec.last_note = f"{type(e).__name__}: {e}"[:300]
             rec.consecutive_failures += 1
             self.state.last_error = f"{task.name}: {type(e).__name__}: {e}"
+            self.state.last_error_at = rec.last_run
             self._result_due[task.name] = None
             self.log.exception("task %s raised: %s", task.name, e)
             self._failure_shot(f"{task.name}-error")

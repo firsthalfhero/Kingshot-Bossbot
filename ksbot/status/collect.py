@@ -365,6 +365,18 @@ def _stop_is_from_page(root: Path) -> bool:
         return False
 
 
+ERROR_CURRENT_WINDOW = timedelta(hours=1)
+
+
+def _error_is_current(state: State, now: datetime) -> bool:
+    """last_error is never cleared: it only counts while it is recent and its task has not run ok since."""
+    at = state.last_error_at
+    if at is None or now - at >= ERROR_CURRENT_WINDOW:
+        return False
+    rec = state.tasks.get(state.last_error.split(":", 1)[0])
+    return not (rec and rec.last_result == "ok" and rec.last_run and rec.last_run > at)
+
+
 def health_report(config: Config, state: State, procs: dict, log: dict, now: datetime,
                   tasks: dict | None = None, slots: dict | None = None) -> dict:
     """flags: what needs attention, worst first. Each is {"sev": "red"|"amber", "text": str}."""
@@ -388,8 +400,14 @@ def health_report(config: Config, state: State, procs: dict, log: dict, now: dat
     if config.recovery.enabled:
         for reason in active_flags(state.recovery, now.date()):
             add("red", "emulator recovery gave up for today: " + reason[:200])
+    info: list[str] = []
     if state.last_error:
-        add("red", "last error: " + state.last_error[:200])
+        when = ago(state.last_error_at, now) if state.last_error_at else "(time unknown)"
+        text = f"last error {when}: " + state.last_error[:200]
+        if _error_is_current(state, now):
+            add("red", text)
+        else:
+            info.append(text.replace("last error", "last error (cleared)", 1))
     if isinstance(tasks, dict) and "rows" in tasks:
         for r in tasks["rows"]:
             bad = r["last_result"] in ("failed", "aborted") or r["failures"] >= 2
@@ -422,7 +440,7 @@ def health_report(config: Config, state: State, procs: dict, log: dict, now: dat
                 + (_dur(int((now - last).total_seconds())) if last else "ever"))
     flags.sort(key=lambda f: f["sev"] != "red")
     level = "red" if any(f["sev"] == "red" for f in flags) else ("amber" if flags else "green")
-    return {"level": level, "flags": flags}
+    return {"level": level, "flags": flags, "info": info}
 
 
 # ------------------------------------------------------------------ everything
