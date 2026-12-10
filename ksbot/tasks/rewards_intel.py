@@ -15,6 +15,7 @@ class RewardsIntelTask(Collector):
     name = "rewards_intel"
     NAV = frozenset({"intel_compass"})
     BUTTONS = frozenset({"Claim All"})
+    REQUIRED_TEMPLATES = ("intel_compass_bubble",)
 
     def collect(self, run: Run) -> None:
         frame = run.open_intel()

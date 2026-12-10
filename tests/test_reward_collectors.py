@@ -13,7 +13,7 @@ import pytest
 from ksbot import device as device_mod
 from ksbot import navigation, screens
 from ksbot.config import ConfigError, config_from_dict, load_config
-from ksbot.device import FakeDevice, TapGate
+from ksbot.device import FakeDevice, TapGate, TapOutcome
 from ksbot.model import Target
 from ksbot.rewards import parsers as P
 from ksbot.rewards import private
@@ -110,6 +110,7 @@ def intel(f):
 
 @pytest.fixture
 def world(monkeypatch):
+    monkeypatch.setattr(private, "template", lambda name: np.zeros((8, 8), np.uint8))  # "cut" everywhere
     monkeypatch.setattr(screens, "identify", lambda f: SCREEN_OF[mk(f)])
     monkeypatch.setattr(RC, "ocr", lambda image: [OcrToken("Choose one", (10, 10, 100, 30), 0.9)]
                         if int(image[0, 0, 0]) == CHOOSE else [])
@@ -357,6 +358,94 @@ def test_intel_without_a_city_compass_is_skipped_and_never_opens_the_world_map(w
     assert shots(tmp_path, "intel-no-compass")
 
 
+# ------------------------------------------------------------------ missing private template
+class SpyGate:
+    """A gate that records every call: a waiting collector must make none."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        return lambda *a, **k: self.calls.append(name) or TapOutcome(False, False, None, None)
+
+
+class CountDevice(FakeDevice):
+    shots_taken = 0
+
+    def screenshot(self, *a, **k):
+        self.shots_taken += 1
+        return super().screenshot(*a, **k)
+
+
+@pytest.fixture
+def no_templates(monkeypatch, tmp_path):
+    monkeypatch.setenv("KSBOT_PRIVATE_FIXTURES", str(tmp_path / "empty-private"))
+    monkeypatch.setattr(private, "_missing", set())
+    monkeypatch.setattr(private, "_cache", {})
+
+
+WAITING = [(rewards_intel.RewardsIntelTask, "intel_compass_bubble"),
+           (rewards_storehouse.RewardsStorehouseTask, "storehouse_bubble")]
+
+
+def waiting_ctx(tmp_path, task_cls, state=None, live=True):
+    cfg = config_from_dict({"tasks": {task_cls.name: {"enabled": True}},
+                            "paths": {"shots": str(tmp_path / "shots")}}, root=tmp_path)
+    dev, gate = CountDevice([marked(HOME)] * 3), SpyGate()
+    ctx = Context(device=dev, gate=gate, config=cfg, state=state or State(), log=logging.getLogger("t"),
+                  live=live, now=lambda: T0, sleep=lambda s: None, rng=random.Random(2))
+    return task_cls(cfg), ctx, dev, gate
+
+
+@pytest.mark.parametrize("task_cls,template", WAITING)
+def test_missing_private_template_is_a_quiet_wait_with_zero_device_activity(
+        no_templates, tmp_path, task_cls, template):
+    task, ctx, dev, gate = waiting_ctx(tmp_path, task_cls)
+    res = task.run(ctx)
+    assert res.status == "skipped" and res.notes == f"waiting: private template {template} not cut"
+    assert res.next_due == T0 + timedelta(hours=24)
+    assert ctx.state.reward_due[task.name] == res.next_due
+    assert gate.calls == [] and dev.shots_taken == 0 and dev.taps == [] and dev.backs == 0
+    assert not (tmp_path / "shots").exists()
+    assert ctx.state.last_error is None
+    _, ctx2, _, _ = waiting_ctx(tmp_path, task_cls, live=False)  # dry run: due time is not stored
+    assert task.run(ctx2).status == "skipped" and task.name not in ctx2.state.reward_due
+
+
+def test_missing_template_warns_once_per_name_per_process(no_templates, tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO)
+    for task_cls, _ in WAITING:
+        for _ in range(3):
+            task, ctx, _, _ = waiting_ctx(tmp_path, task_cls)
+            task.run(ctx)
+    frame = CountDevice([marked(HOME)]).screenshot()
+    for _ in range(3):
+        P.find_intel_compass(frame)
+        P.find_storehouse_bubble(frame)
+        P.city_bubbles(frame)
+    warned = [r.getMessage() for r in caplog.records
+              if r.levelno >= logging.WARNING and "private template" in r.getMessage()]
+    for name in ("intel_compass_bubble", "storehouse_bubble"):
+        assert sum(f"private template {name} not found" in m for m in warned) == 1, warned
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING
+                and "private template" not in r.getMessage()]
+
+
+@pytest.mark.parametrize("task_cls,template", WAITING)
+def test_runner_records_a_waiting_collector_as_skipped_not_failed(no_templates, tmp_path, task_cls,
+                                                                  template):
+    from ksbot.runner import Runner
+    cfg = config_from_dict({"tasks": {task_cls.name: {"enabled": True}}}, root=tmp_path)
+    dev, gate, state = CountDevice([marked(HOME)] * 3), SpyGate(), State()
+    r = Runner(cfg, dev, gate, [], state, screens=screens, live=True, now=lambda: T0,
+               sleep=lambda s: None, rng=random.Random(1))
+    r._run_task(task_cls(cfg), r._context())
+    rec = state.tasks[task_cls.name]
+    assert rec.last_result == "skipped" and rec.consecutive_failures == 0 and template in rec.last_note
+    assert state.last_error is None and r._result_due[task_cls.name] == T0 + timedelta(hours=24)
+    assert gate.calls == [] and dev.shots_taken == 0
+
+
 # ------------------------------------------------------------------ D: storehouse
 def with_template(monkeypatch):
     monkeypatch.setattr(private, "template", lambda name: np.zeros((8, 8), np.uint8))
@@ -371,8 +460,9 @@ def test_storehouse_bubble_collected_and_gone(world, allowed, tmp_path, monkeypa
 
 def test_storehouse_nothing_missing_template_and_dry_run(world, allowed, tmp_path, monkeypatch):
     t = rewards_storehouse.RewardsStorehouseTask
-    _, res, ctx, dev, names = go(tmp_path, t, [HOME])  # the real private.template: not cut here
-    assert res.status == "skipped" and "inert" in res.notes and names == []
+    monkeypatch.setattr(private, "template", lambda name: None)  # not cut
+    _, res, ctx, dev, names = go(tmp_path, t, [HOME])
+    assert res.status == "skipped" and "waiting" in res.notes and names == []
     with_template(monkeypatch)
     _, res, _, _, names = go(tmp_path / "b", t, [HOME])
     assert res.status == "ok" and names == [] and "nothing to claim" in res.notes
@@ -529,11 +619,11 @@ def test_collector_config_defaults_off_and_validated():
                             ).tasks.rewards_daily_panel.recruit_free
 
 
-def test_live_config_yml_keeps_collectors_and_recruit_off():
+def test_live_config_yml_has_collectors_on_and_recruit_off():
     from pathlib import Path
     t = load_config(Path(__file__).parent.parent / "config.yml").tasks
     for n in ("rewards_daily_panel", "rewards_quests", "rewards_intel", "rewards_storehouse"):
-        assert getattr(t, n).enabled is False
+        assert getattr(t, n).enabled is True  # on 2026-12-11 (the User approved)
     assert t.rewards_daily_panel.recruit_free is False
 
 

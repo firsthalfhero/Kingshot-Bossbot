@@ -345,13 +345,13 @@ def test_reward_config_rejects_unknown_keys_and_bad_values():
         config_from_dict({"tasks": {"reward_survey": {"interval_hours": 0}}})
 
 
-def test_live_config_yml_keeps_everything_reward_related_off():
+def test_live_config_yml_reward_switches():
     from ksbot.config import load_config
     t = load_config(Path(__file__).parent.parent / "config.yml").tasks
     assert t.reward_survey.enabled  # on 2026-12-10 for a watched first run (the User approved)
-    assert not any(getattr(t, n).enabled for n in
-                   ("rewards_daily_panel", "rewards_quests", "rewards_intel",
-                    "rewards_storehouse"))
+    assert t.reward_survey.visit_recruit is False and t.rewards_daily_panel.recruit_free is False
+    assert all(getattr(t, n).enabled for n in  # on 2026-12-11 (the User approved)
+               ("rewards_daily_panel", "rewards_quests", "rewards_intel", "rewards_storehouse"))
 
 
 def test_survey_is_registered_only_when_enabled():

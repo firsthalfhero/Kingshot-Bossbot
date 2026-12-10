@@ -29,6 +29,7 @@ from ksbot.device import TapOutcome
 from ksbot.model import Frame, Target
 from ksbot.navigation import DryRunStop, GaveUp, NavigationError
 from ksbot.rewards import parsers as P
+from ksbot.rewards import private
 from ksbot.screens import Screen
 from ksbot.state import State
 from ksbot.tasks.base import Context, TaskResult
@@ -208,6 +209,9 @@ class Collector:
     name = ""
     NAV: frozenset = frozenset()
     BUTTONS: frozenset = frozenset()
+    # Private templates (ksbot/rewards/private.py) without which the collector can do nothing: a missing
+    # one is a quiet, game-independent wait checked before anything touches the device.
+    REQUIRED_TEMPLATES: tuple[str, ...] = ()
 
     def __init__(self, config) -> None:
         self.config = config
@@ -232,6 +236,14 @@ class Collector:
             log.warning("reward collector: could not get back home: %s", e)
 
     def run(self, ctx: Context) -> TaskResult:
+        missing = [n for n in self.REQUIRED_TEMPLATES if private.template(n) is None]
+        if missing:
+            due = ctx.now() + timedelta(hours=self.cfg.interval_hours)
+            if ctx.live:
+                ctx.state.reward_due[self.name] = due
+            notes = f"waiting: private template {', '.join(missing)} not cut"
+            ctx.log.info("%s: %s", self.name, notes)
+            return TaskResult("skipped", due, notes)
         gate = CollectorGate(ctx.gate, self.NAV, self.BUTTONS) if ctx.gate is not None else None
         sctx = dataclasses.replace(ctx, gate=gate)
         run = Run(self, sctx, ctx.now().strftime("%Y%m%d-%H%M%S"))
