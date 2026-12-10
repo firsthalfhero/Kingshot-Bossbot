@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -20,6 +21,23 @@ def _dt(value: str | None) -> datetime | None:
 
 def _iso(d: datetime | None) -> str | None:
     return d.isoformat() if d else None
+
+
+# os.replace can fail with PermissionError for a moment when sync / antivirus holds state.json
+REPLACE_ATTEMPTS = 5
+REPLACE_RETRY_SLEEP = 0.1  # seconds, doubled each retry: at most 0.1+0.2+0.4+0.8 = 1.5 s in total
+
+
+def _replace_with_retry(tmp: Path, path: Path) -> None:
+    for attempt in range(1, REPLACE_ATTEMPTS + 1):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as e:
+            if attempt == REPLACE_ATTEMPTS:
+                raise
+            log.warning("replacing %s was refused (%s); retry %d/%d", path, e, attempt, REPLACE_ATTEMPTS - 1)
+            time.sleep(REPLACE_RETRY_SLEEP * 2 ** (attempt - 1))
 
 
 @dataclass
@@ -61,6 +79,7 @@ class State:
     last_reconnect_at: datetime | None = None
     reconnect_step: int = 0  # next index into reconnect.backoff_minutes
     last_error: str | None = None
+    last_error_at: datetime | None = None  # when last_error was set (None in old state files)
     # what each slot is doing: "queue:0" / "troop:archer" / "research" -> {what, detail, since}
     activity: dict[str, dict[str, str]] = field(default_factory=dict)
     running: dict[str, str] | None = None  # {"task", "since"} while a task is mid-run
@@ -141,6 +160,7 @@ class State:
             "last_reconnect_at": _iso(self.last_reconnect_at),
             "reconnect_step": self.reconnect_step,
             "last_error": self.last_error,
+            "last_error_at": _iso(self.last_error_at),
             "activity": self.activity,
             "running": self.running,
             "building_levels": self.building_levels,
@@ -181,6 +201,7 @@ class State:
         s.last_reconnect_at = _dt(d.get("last_reconnect_at"))
         s.reconnect_step = max(0, int(d.get("reconnect_step", 0)))
         s.last_error = d.get("last_error")
+        s.last_error_at = _dt(d.get("last_error_at"))
         act = d.get("activity") or {}
         s.activity = {str(k): {str(a): str(b) for a, b in v.items()} for k, v in act.items()
                       if isinstance(v, dict)}
@@ -200,7 +221,7 @@ class State:
             json.dump(self.to_dict(), f, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        _replace_with_retry(tmp, path)
 
     @classmethod
     def load(cls, path: Path) -> "State":

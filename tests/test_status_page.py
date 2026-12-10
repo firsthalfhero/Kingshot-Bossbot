@@ -204,6 +204,7 @@ def test_attention_lists_failing_tasks_idle_slots_and_gives_paste_ready_text(tmp
     t = st.task("construction")
     t.last_run, t.last_result, t.consecutive_failures, t.last_note = NOW, "aborted", 2, "slot 0 aborted: no Upgrade hex"
     st.last_error = "construction: RuntimeError: boom"
+    st.last_error_at = NOW - timedelta(minutes=1)
     st.save(cfg.state_path)
     d = C.collect(cfg, NOW, with_gh=False)
     texts = [f["text"] for f in d["health"]["flags"]]
@@ -388,3 +389,44 @@ def test_recovery_giving_up_is_a_red_item_for_that_day_only(tmp_path, monkeypatc
 def test_recovery_section_when_disabled(tmp_path, monkeypatch):
     d, html = _recovery_page(tmp_path, monkeypatch, State(), {"recovery": {"enabled": False}})
     assert d["recovery"]["next_preventive"] is None and "OFF" in html and "not measured yet" in html
+
+
+def _health_for_error(tmp_path, monkeypatch, error_at, task_ok_at=None):
+    from ksbot.status.render import attention_report
+    monkeypatch.setattr(C, "list_processes", lambda: [P(1, 0, "supervisor"), P(3, 1, "bot")])
+    C._cache.clear()
+    cfg = config_from_dict({}, root=tmp_path)
+    st = State()
+    st.queue_end = {"0": NOW + timedelta(hours=1), "1": NOW + timedelta(hours=1)}
+    st.last_error, st.last_error_at = "construction: RuntimeError: boom", error_at
+    if task_ok_at:
+        t = st.task("construction")
+        t.last_run, t.last_result = task_ok_at, "ok"
+    st.save(cfg.state_path)
+    d = C.collect(cfg, NOW, with_gh=False)
+    return d["health"], attention_report(d)
+
+
+def test_recent_error_is_a_red_flag_with_its_age(tmp_path, monkeypatch):
+    h, _ = _health_for_error(tmp_path, monkeypatch, NOW - timedelta(minutes=5))
+    assert any(f["sev"] == "red" and "boom" in f["text"] and "5m 00s ago" in f["text"] for f in h["flags"])
+
+
+def test_old_error_is_not_a_red_flag_but_still_shown(tmp_path, monkeypatch):
+    h, report = _health_for_error(tmp_path, monkeypatch, NOW - timedelta(hours=2))
+    assert not any("boom" in f["text"] for f in h["flags"])
+    assert any("cleared" in x and "boom" in x and "2h 00m ago" in x for x in h["info"])
+    assert "cleared" in report
+
+
+def test_error_followed_by_an_ok_run_is_not_a_red_flag(tmp_path, monkeypatch):
+    h, _ = _health_for_error(tmp_path, monkeypatch, NOW - timedelta(minutes=10),
+                             task_ok_at=NOW - timedelta(minutes=2))
+    assert not any("boom" in f["text"] for f in h["flags"])
+    assert any("cleared" in x for x in h["info"])
+
+
+def test_error_without_a_timestamp_is_not_a_red_flag(tmp_path, monkeypatch):
+    h, _ = _health_for_error(tmp_path, monkeypatch, None)
+    assert not any("boom" in f["text"] for f in h["flags"])
+    assert any("cleared" in x and "boom" in x for x in h["info"])

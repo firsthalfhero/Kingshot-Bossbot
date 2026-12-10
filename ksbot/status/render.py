@@ -89,6 +89,7 @@ def attention_report(d: dict) -> str:
     lines.append("NEEDS ATTENTION:" if h.get("flags") else "Nothing flagged.")
     for f in h.get("flags", []):
         lines.append(f"- [{f['sev']}] {f['text']}")
+    lines += [f"({x})" for x in h.get("info", [])]
     t = d.get("tasks")
     if isinstance(t, dict) and "rows" in t:
         lines += ["", "Tasks:"]
@@ -132,7 +133,7 @@ def _banner(d: dict) -> str:
     n = len(h.get("flags", []))
     log = d.get("log") if isinstance(d.get("log"), dict) else {}
     sub = (f"{n} thing{'s' if n != 1 else ''} to look at &middot; " if n else "") + \
-          f"{e(log.get('mode') or '?')} mode &middot; last activity {e(ago(log.get('last'), d['now']))}"
+          f"{e(log.get('mode') or '?')} mode &middot; last activity {e(ago(log.get('last'), d['now']))}" +           "".join(f" &middot; {e(x)}" for x in h.get("info", []))
     return (f'<div class="banner {lvl}"><span class="dot"></span><div style="flex:1;min-width:0"><div class="big">{big}</div>'
             f'<div class="sub">{sub}{_ctl_state(d)}</div></div>{_controls(d)}</div>')
 

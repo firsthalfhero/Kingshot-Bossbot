@@ -224,6 +224,7 @@ def test_exception_isolation_and_failure_counts(tmp_path):
     assert r.state.task("bad").consecutive_failures == 1
     assert r.state.task("good").consecutive_failures == 0
     assert "boom" in r.state.last_error
+    assert r.state.last_error_at is not None
     r.state.task("bad").last_run = None
     r.run_cycle()
     assert r.state.task("bad").consecutive_failures == 2
