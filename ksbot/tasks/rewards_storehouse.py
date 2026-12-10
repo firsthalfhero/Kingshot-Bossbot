@@ -17,6 +17,7 @@ class RewardsStorehouseTask(Collector):
     name = "rewards_storehouse"
     NAV = frozenset({"storehouse_bubble"})
     BUTTONS = frozenset()
+    REQUIRED_TEMPLATES = ("storehouse_bubble",)
 
     def collect(self, run: Run) -> None:
         if private.template("storehouse_bubble") is None:

@@ -63,13 +63,14 @@ tasks:
     enabled: true                  # never a claim. ON 2026-12-10 for a watched first run (the User approved).
     interval_hours: 24             # run once, then not again for this long
     visit_recruit: false           # first run is navigation only: the recruit arrow taps open screens with no capture
-  # Reward collectors (goal 3, Stage 2): all OFF, none has run on the real game. Their claim taps are
-  # allowlisted in TapGate (approved by the User 2026-12-09, docs/REWARDS.md) but each task stays off
-  # until the User has watched a first run and approves switching it on.
-  rewards_daily_panel: {enabled: false, interval_hours: 24, max_claims_per_day: 5, recruit_free: false}
-  rewards_quests: {enabled: false, interval_hours: 24, max_claims_per_day: 12}
-  rewards_intel: {enabled: false, interval_hours: 24, max_claims_per_day: 5}
-  rewards_storehouse: {enabled: false, interval_hours: 24, max_claims_per_day: 5}
+  # Reward collectors (goal 3, Stage 2): ON 2026-12-11 (the User approved: "turn on the reward collection"),
+  # though none has claimed on the real game yet. Their claim taps are allowlisted in TapGate (approved
+  # 2026-12-09, docs/REWARDS.md). Intel and storehouse wait quietly (no taps) until their private templates
+  # are cut. recruit_free stays off.
+  rewards_daily_panel: {enabled: true, interval_hours: 24, max_claims_per_day: 5, recruit_free: false}
+  rewards_quests: {enabled: true, interval_hours: 24, max_claims_per_day: 12}
+  rewards_intel: {enabled: true, interval_hours: 24, max_claims_per_day: 5}
+  rewards_storehouse: {enabled: true, interval_hours: 24, max_claims_per_day: 5}
 
 reconnect:                         # "account logged in on another device" screen
   wait_minutes: 5                  # first sight: screenshot + ALERT, no tap; tap Reconnect after this
