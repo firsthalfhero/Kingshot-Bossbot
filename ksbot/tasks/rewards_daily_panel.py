@@ -4,7 +4,9 @@ ksbot/tasks/reward_collector.py for the shared safety rules.
 
 My Rewards: a row's green tick is tapped only when parse_panel_daily reads the row, inside the My Rewards
 section, as completed / complete / claimable AND the tick is present. One row at a time: after each claim
-the Daily tab is read again (positively recognised, re-opened if need be) before the next. Free recruit: a row is opened only when its second line reads
+the Daily tab is read again (positively recognised, re-opened if need be) before the next.
+
+Free recruit: a row is opened only when its second line reads
 exactly "Free"; on the recruit screen the button is tapped only if its own OCR text is exactly
 "Free" with no digit, price, gem or multi-recruit token inside it (parse_recruit_screen); anything
 else backs out. Nothing is bought; no bag item is used.
@@ -72,7 +74,9 @@ class RewardsDailyPanelTask(Collector):
             run.claim(row.claim, f"claim My Rewards: {row.label}")
             after = run.after_claim(lambda f: P.parse_panel_daily(f) is not None)
             again = P.parse_panel_daily(after) if after is not None else None
-            left = next((r for r in again.my_rewards if _letters(r.label) == _letters(row.label)), None)                 if again is not None else None
+            left = None
+            if again is not None:
+                left = next((r for r in again.my_rewards if _letters(r.label) == _letters(row.label)), None)
             done = again is not None and (left is None or left.claim is None)
             if not done:
                 run.verify_failed("daily")
