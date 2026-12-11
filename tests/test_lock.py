@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from ksbot import lock as L
+from ksbot import localsettings
 from ksbot import navigation
 from ksbot.config import ConfigError, config_from_dict
 from ksbot.lock import InstanceLock, acquire_waiting
@@ -310,7 +311,11 @@ def test_stop_file_is_honoured_while_queued(tmp_path):
 def test_lock_wait_config(tmp_path):
     c = config_from_dict({}, root=tmp_path)
     assert c.scheduling.lock_wait_minutes == 20
-    assert c.lock_path == tmp_path / "ksbot.lock"
+    assert c.lock_path == L.lock_dir(tmp_path) / "ksbot.lock"
+    assert c.legacy_lock_path == tmp_path / "ksbot.lock"
+    absolute = tmp_path / "elsewhere" / "my.lock"
+    c = config_from_dict({"paths": {"lock": str(absolute)}}, root=tmp_path)
+    assert c.lock_path == absolute and c.legacy_lock_path is None
     assert config_from_dict({"scheduling": {"lock_wait_minutes": 0}}).scheduling.lock_wait_minutes == 0
     with pytest.raises(ConfigError):
         config_from_dict({"scheduling": {"lock_wait_minutes": -1}})
@@ -363,3 +368,80 @@ def test_supervisor_holds_its_lock_while_running(tmp_path, monkeypatch):
     assert sup.main() == 0
     assert seen["priority"] is True
     assert seen["locked"] is True
+
+# ------------------------------------------------------------------ where the lock files live
+def test_default_lock_base_is_under_localappdata_without_creating_anything(tmp_path, monkeypatch):
+    nowhere = tmp_path / "no-local.yml"
+    base = L._resolve_base(nowhere, {"LOCALAPPDATA": str(tmp_path / "LA")})
+    assert base == tmp_path / "LA" / "ksbot" / "locks"
+    fallback = L._resolve_base(nowhere, {})
+    assert fallback == Path.home() / ".local" / "state" / "ksbot" / "locks"
+    assert not (tmp_path / "LA").exists()  # resolving never creates folders
+
+
+def test_lock_folder_is_keyed_by_a_hash_of_the_project_root(tmp_path):
+    a, b = tmp_path / "one", tmp_path / "two"
+    a.mkdir(), b.mkdir()
+    assert L.lock_dir(a) != L.lock_dir(b)
+    assert L.lock_dir(a) == L.lock_dir(a) and L.lock_dir(a).parent == L.base_dir()
+    assert len(L.lock_dir(a).name) == 12 and str(tmp_path).lower() not in str(L.lock_dir(a).name).lower()
+    assert L.lock_file(a, "ksbot.lock") == L.lock_dir(a) / "ksbot.lock"
+    assert not L.lock_dir(a).exists()
+
+
+def test_local_yml_can_move_the_lock_base(tmp_path):
+    yml = tmp_path / "local.yml"
+    yml.write_text("locks:\n  dir: " + repr(str(tmp_path / "mylocks")) + "\n", encoding="utf-8")
+    assert localsettings.lock_dir_override(yml) == tmp_path / "mylocks"
+    assert L._resolve_base(yml, {"LOCALAPPDATA": "ignored"}) == tmp_path / "mylocks"
+    for bad in ("locks: 3\n", "locks:\n  dir: ''\n", "other: 1\n"):
+        yml.write_text(bad, encoding="utf-8")
+        assert localsettings.lock_dir_override(yml) is None
+    assert localsettings.lock_dir_override(tmp_path / "missing.yml") is None
+
+
+def test_watchdog_and_supervisor_use_the_shared_resolver(tmp_path):
+    import watchdog
+    sup = load_supervisor()
+    assert sup.SUPERVISOR_LOCK == L.lock_file(sup.ROOT, "ksbot.supervisor.lock")
+    holder = InstanceLock(L.lock_file(tmp_path, "ksbot.supervisor.lock"), "t")
+    assert not watchdog.supervisor_running(tmp_path)
+    assert holder.try_acquire()
+    assert watchdog.supervisor_running(tmp_path)
+    holder.release()
+    assert not (tmp_path / "ksbot.supervisor.lock").exists()  # nothing is written into the project folder
+
+
+# TRANSITIONAL guard: an old process may still hold the lock in the project folder
+HOLD_LEGACY = ("import sys, time; from ksbot.lock import InstanceLock; "
+               "l = InstanceLock(sys.argv[1], 'old'); assert l.try_acquire(); "
+               "print('held', flush=True); time.sleep(60)")
+
+
+def test_a_legacy_lock_held_by_an_old_process_blocks_the_new_lock(tmp_path):
+    legacy = tmp_path / "ksbot.lock"
+    child = subprocess.Popen([sys.executable, "-c", HOLD_LEGACY, str(legacy)], cwd=ROOT,
+                             stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == "held"
+        before = InstanceLock(legacy).holder()
+        new = InstanceLock(tmp_path / "locks" / "ksbot.lock", "live", legacy=legacy)
+        assert not new.try_acquire() and not new.held
+        assert InstanceLock(legacy).holder() == before  # never rewritten by the new lock
+        free = InstanceLock(tmp_path / "locks" / "ksbot.lock")  # the new lock itself was released again
+        assert free.try_acquire()
+        free.release()
+    finally:
+        child.kill()
+        child.wait(timeout=10)
+
+
+def test_a_free_or_missing_legacy_lock_does_not_block_and_is_left_alone(tmp_path):
+    legacy = tmp_path / "ksbot.lock"
+    new = InstanceLock(tmp_path / "locks" / "ksbot.lock", "live", legacy=legacy)
+    assert new.try_acquire() and not legacy.exists()  # missing: not created
+    new.release()
+    legacy.write_bytes(b"Lleftover")
+    assert new.try_acquire()  # present but free: not held
+    new.release()
+    assert legacy.read_bytes() == b"Lleftover"

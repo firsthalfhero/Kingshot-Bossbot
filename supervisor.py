@@ -14,8 +14,8 @@ PAUSED survives a supervisor that dies: the next one (started by watchdog.py or 
 but no bot until Start is pressed. Restart ends the pause. The STOP file the supervisor writes to stop its
 bot carries control.OWN_STOP_TEXT; it never overwrites or removes any other STOP.
 The loop rewrites logs/supervisor.heartbeat so watchdog.py can report a supervisor that is alive but hung.
-Only one supervisor may run: it holds ksbot.supervisor.lock for its whole life, and a second one
-refuses to start (exit code 4) without launching a bot. The bot itself queues on ksbot.lock.
+Only one supervisor may run: it holds ksbot.supervisor.lock (in the local lock folder, see ksbot.lock.lock_dir) for its whole life,
+and a second one refuses to start (exit code 4) without launching a bot. The bot itself queues on ksbot.lock.
 """
 import datetime
 import json
@@ -30,10 +30,10 @@ ROOT = pathlib.Path(__file__).parent
 sys.path.insert(0, str(ROOT))  # run as a script from anywhere: `ksbot` must be importable
 from ksbot import control  # noqa: E402 - stdlib-only module
 from ksbot.localsettings import notify_settings  # noqa: E402 - machine-specific values live in local.yml
-from ksbot.lock import InstanceLock  # noqa: E402 - stdlib-only module
+from ksbot.lock import InstanceLock, lock_file  # noqa: E402 - stdlib-only module
 from ksbot.procutil import HIDDEN_LAUNCH, NO_WINDOW  # noqa: E402 - stdlib-only module
 
-SUPERVISOR_LOCK = ROOT / "ksbot.supervisor.lock"
+SUPERVISOR_LOCK = lock_file(ROOT, "ksbot.supervisor.lock")
 EXIT_ALREADY_RUNNING = 4
 LOG = ROOT / "logs" / "ksbot.log"
 STATE = ROOT / "state.json"
@@ -325,7 +325,7 @@ ORPHAN_STOP_SECONDS = 15  # a sleeping bot looks for STOP every 5 s
 def stop_orphan_bot() -> None:
     """Called when starting paused: a bot whose supervisor died may still be playing, and Stop must reach
     it. STOP file only: it is not our child, so nothing is terminated."""
-    lock = InstanceLock(ROOT / "ksbot.lock", "supervisor stop")  # held by a bot while it acts on the game
+    lock = InstanceLock(lock_file(ROOT, "ksbot.lock"), "supervisor stop", legacy=ROOT / "ksbot.lock")  # held by a bot while it acts on the game
     control.write_own_stop(ROOT)
     try:
         time.sleep(ORPHAN_STOP_SECONDS)
@@ -362,7 +362,7 @@ def relaunch_supervisor() -> None:
 
 
 def main() -> int:
-    lock = InstanceLock(SUPERVISOR_LOCK, "supervisor")
+    lock = InstanceLock(SUPERVISOR_LOCK, "supervisor", legacy=ROOT / "ksbot.supervisor.lock")
     if not lock.try_acquire():  # held until this process exits; the OS frees it if we die
         holder = lock.holder()
         print(f"[supervisor] another supervisor is already running "

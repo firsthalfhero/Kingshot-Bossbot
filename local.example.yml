@@ -13,6 +13,12 @@ notify:
 recovery:
   window_title: "<bluestacks-instance-title>"
 
+# Where the single-instance lock files (ksbot.lock, ksbot.supervisor.lock) live. They must be on a local disk
+# that is not file-synced. Optional: the default is %LOCALAPPDATA%\\ksbot\\locks. Either way each checkout gets its
+# own sub-folder named by a short hash of its path.
+# locks:
+#   dir: "<local-lock-dir>"
+
 # Documentation only (the code does not read these): where people reach the status page on the LAN, and
 # the path of the main checkout that the running bot reads.
 status_page_url: "http://<status-page-host>:8765/"

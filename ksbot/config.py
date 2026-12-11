@@ -11,6 +11,8 @@ from typing import Any
 
 import yaml
 
+from ksbot.lock import lock_dir
+
 
 class ConfigError(ValueError):
     pass
@@ -371,7 +373,15 @@ class Config:
 
     @property
     def lock_path(self) -> Path:
-        return self._p(self.paths.lock)
+        """In the local lock folder (ksbot.lock.lock_dir), not the project folder; absolute paths.lock as is."""
+        p = Path(self.paths.lock)
+        return p if p.is_absolute() else lock_dir(self.root) / p
+
+    @property
+    def legacy_lock_path(self) -> Path | None:
+        """Where the lock used to be (transitional guard in InstanceLock); None for an absolute paths.lock."""
+        p = Path(self.paths.lock)
+        return None if p.is_absolute() else self.root / p
 
     @property
     def policy_path(self) -> Path:

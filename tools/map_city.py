@@ -48,7 +48,8 @@ def main(argv=None) -> int:
                    gem_check=None, shots_dir=config.shots_dir, rng=random.Random(), logger=log)
     ctx = Context(device=device, gate=gate, config=config, state=State(), log=log, live=args.live,
                   now=datetime.now, sleep=time.sleep, rng=random.Random())
-    lk = locking.InstanceLock(config.lock_path, "live" if args.live else "dry-run")
+    lk = locking.InstanceLock(config.lock_path, "live" if args.live else "dry-run",
+                              legacy=config.legacy_lock_path)
     outcome, _ = locking.acquire_waiting(
         lk, timeout_seconds=config.scheduling.lock_wait_minutes * 60,
         stop=lambda: config.stop_file.exists(), log=log.info)
