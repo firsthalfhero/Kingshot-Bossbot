@@ -618,7 +618,8 @@ def build_runner(config: Config, *, live: bool, observe_only: bool) -> Runner:
         )
         tasks = build_tasks(config)
     state = State.load(config.state_path)
-    lock = None if observe_only else InstanceLock(config.lock_path, "live" if live else "dry-run")
+    lock = None if observe_only else InstanceLock(config.lock_path, "live" if live else "dry-run",
+                                             legacy=config.legacy_lock_path)
     from ksbot.policy.gate import load_gate
 
     return Runner(config, device, gate, tasks, state, screens=screens, budget=budget,

@@ -33,8 +33,8 @@ def test_crash_loop_is_limited(tmp_path):
 
 
 def test_probe_sees_a_held_lock(tmp_path):
-    from ksbot.lock import InstanceLock
-    lock = InstanceLock(tmp_path / "ksbot.supervisor.lock", "t")
+    from ksbot.lock import InstanceLock, lock_file
+    lock = InstanceLock(lock_file(tmp_path, "ksbot.supervisor.lock"), "t")
     assert not watchdog.supervisor_running(tmp_path)
     assert lock.try_acquire()
     assert watchdog.supervisor_running(tmp_path)

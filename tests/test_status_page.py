@@ -429,4 +429,45 @@ def test_error_followed_by_an_ok_run_is_not_a_red_flag(tmp_path, monkeypatch):
 def test_error_without_a_timestamp_is_not_a_red_flag(tmp_path, monkeypatch):
     h, _ = _health_for_error(tmp_path, monkeypatch, None)
     assert not any("boom" in f["text"] for f in h["flags"])
-    assert any("cleared" in x and "boom" in x for x in h["info"])
+    assert not any("boom" in x for x in h["info"])  # an untimed old error is not worth a banner line
+
+
+# ---- "no log activity": an announced sleep is not a stall
+def _health_for_log(tmp_path, lines, now):
+    cfg = config_from_dict({}, root=tmp_path)
+    st = State()
+    st.queue_end = {"0": now + timedelta(hours=1), "1": now + timedelta(hours=1)}
+    log = C.log_report(lines, now)
+    return C.health_report(cfg, st, {"problems": []}, log, now, None, None)
+
+
+def _wake_line(at, wake_hms):
+    return (f"{at.strftime('%Y-%m-%d %H:%M:%S')},000 INFO    ksbot.runner: next wake at {wake_hms} "
+            "because reconnect back-off")
+
+
+def test_a_long_announced_sleep_is_not_a_stall_until_a_grace_after_the_wake_time(tmp_path):
+    t0 = datetime(2026, 12, 7, 8, 0, 0).astimezone()
+    lines = [_wake_line(t0, "09:00:00")]
+    asleep = _health_for_log(tmp_path, lines, t0 + timedelta(minutes=50))  # silent 50 min, wake in 10
+    assert not any("no log activity" in f["text"] for f in asleep["flags"])
+    overdue = _health_for_log(tmp_path, lines, t0 + timedelta(minutes=71))  # 11 min past the wake time
+    assert any("no log activity" in f["text"] for f in overdue["flags"])
+
+
+def test_the_sleep_announcement_handles_midnight_and_must_be_the_newest_line(tmp_path):
+    t0 = datetime(2026, 12, 7, 23, 30, 0).astimezone()
+    lines = [_wake_line(t0, "00:20:00")]
+    assert not any("no log activity" in f["text"]
+                   for f in _health_for_log(tmp_path, lines, t0 + timedelta(minutes=50))["flags"])
+    later = t0 + timedelta(minutes=1)
+    lines.append(f"{later.strftime('%Y-%m-%d %H:%M:%S')},000 INFO    ksbot.runner: cycle start")
+    stalled = _health_for_log(tmp_path, lines, later + timedelta(minutes=50))
+    assert any("no log activity" in f["text"] for f in stalled["flags"])
+
+
+def test_genuine_silence_without_an_announced_sleep_still_alarms(tmp_path):
+    t0 = datetime(2026, 12, 7, 8, 0, 0).astimezone()
+    lines = [f"{t0.strftime('%Y-%m-%d %H:%M:%S')},000 INFO    ksbot.runner: cycle start"]
+    h = _health_for_log(tmp_path, lines, t0 + timedelta(minutes=46))
+    assert any("no log activity" in f["text"] for f in h["flags"])

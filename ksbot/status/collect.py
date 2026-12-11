@@ -165,6 +165,24 @@ def read_tail(path: Path, nbytes: int = LOG_TAIL_BYTES) -> list[str]:
     return lines[1:] if size > nbytes else lines
 
 
+NEXT_WAKE = re.compile(r"next wake at (\d\d):(\d\d):(\d\d) because")
+SLEEP_GRACE = timedelta(minutes=10)  # past its announced wake time a silent bot is a stall again
+
+
+def _asleep_until(parsed: list) -> datetime | None:
+    """When the bot said it would wake, if its newest log line is that announcement (it logs nothing while it
+    sleeps, and back-offs run up to 60 min). The line has only a time of day: a wake earlier than the line is
+    after midnight."""
+    if not parsed:
+        return None
+    ts, _, msg = parsed[-1]
+    m = NEXT_WAKE.match(msg)
+    if not m:
+        return None
+    wake = ts.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=int(m.group(3)), microsecond=0)
+    return wake + timedelta(days=1) if wake < ts else wake
+
+
 def log_report(lines: list[str], now: datetime, max_events: int = 30) -> dict:
     parsed = []
     for l in lines:
@@ -183,7 +201,7 @@ def log_report(lines: list[str], now: datetime, max_events: int = 30) -> dict:
     taps = sum(1 for ts, _, msg in parsed if ts >= hour_ago and re.match(r"(TAP|SWIPE|BACK)\b", msg))
     events = [(ts, lvl, msg) for ts, lvl, msg in parsed
               if EVENT_WORDS.search(msg) and not NOISE.search(msg)]
-    return {"last": last, "mode": mode, "taps_last_hour": taps,
+    return {"last": last, "mode": mode, "taps_last_hour": taps, "asleep_until": _asleep_until(parsed),
             "events": [{"ts": ts, "level": lvl, "msg": msg[:260]} for ts, lvl, msg in events[-max_events:]][::-1]}
 
 
@@ -402,12 +420,12 @@ def health_report(config: Config, state: State, procs: dict, log: dict, now: dat
             add("red", "emulator recovery gave up for today: " + reason[:200])
     info: list[str] = []
     if state.last_error:
-        when = ago(state.last_error_at, now) if state.last_error_at else "(time unknown)"
-        text = f"last error {when}: " + state.last_error[:200]
-        if _error_is_current(state, now):
-            add("red", text)
-        else:
-            info.append(text.replace("last error", "last error (cleared)", 1))
+        if state.last_error_at is not None:  # an error with no time cannot be current: say nothing
+            text = f"last error {ago(state.last_error_at, now)}: " + state.last_error[:200]
+            if _error_is_current(state, now):
+                add("red", text)
+            else:
+                info.append(text.replace("last error", "last error (cleared)", 1))
     if isinstance(tasks, dict) and "rows" in tasks:
         for r in tasks["rows"]:
             bad = r["last_result"] in ("failed", "aborted") or r["failures"] >= 2
@@ -434,7 +452,9 @@ def health_report(config: Config, state: State, procs: dict, log: dict, now: dat
         add("amber", f"{len(recent)} abort/failure line(s) in the last hour; latest: "
             + recent[0]["ts"].strftime("%H:%M") + " " + recent[0]["msg"][:150])
     last = log.get("last")
-    if (now - last) > timedelta(minutes=45) if last else True:
+    asleep_until = log.get("asleep_until")
+    asleep = asleep_until is not None and now < asleep_until + SLEEP_GRACE
+    if ((now - last) > timedelta(minutes=45) if last else True) and not asleep:
         if not any("not running" in f["text"] for f in flags):
             add("amber", "no log activity for "
                 + (_dur(int((now - last).total_seconds())) if last else "ever"))

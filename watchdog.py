@@ -23,7 +23,7 @@ import traceback
 ROOT = pathlib.Path(__file__).parent
 sys.path.insert(0, str(ROOT))
 from ksbot import control  # noqa: E402 - stdlib-only module
-from ksbot.lock import InstanceLock  # noqa: E402 - stdlib-only module
+from ksbot.lock import InstanceLock, lock_file  # noqa: E402 - stdlib-only module
 from ksbot.procutil import HIDDEN_LAUNCH  # noqa: E402 - stdlib-only module
 
 MAX_STARTS_PER_HOUR = 3
@@ -32,7 +32,8 @@ HEARTBEAT_STALE = datetime.timedelta(minutes=15)  # the loop's slowest turn (dia
 
 
 def supervisor_running(root: pathlib.Path) -> bool:
-    lock = InstanceLock(root / "ksbot.supervisor.lock", "watchdog probe")
+    lock = InstanceLock(lock_file(root, "ksbot.supervisor.lock"), "watchdog probe",
+                        legacy=root / "ksbot.supervisor.lock")
     if lock.try_acquire():
         lock.release()
         return False

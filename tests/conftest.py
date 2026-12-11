@@ -99,3 +99,11 @@ def skip_when_image_fixture_absent(monkeypatch):
         return real(filename, *args, **kwargs)
 
     monkeypatch.setattr(cv2, "imread", imread)
+
+
+@pytest.fixture(autouse=True)
+def isolated_lock_dir(tmp_path_factory, monkeypatch):
+    """Lock files go to a temporary folder, never into the real %LOCALAPPDATA% (or a local.yml override)."""
+    from ksbot import lock
+    base = tmp_path_factory.mktemp("lockbase")
+    monkeypatch.setattr(lock, "base_dir", lambda: base)

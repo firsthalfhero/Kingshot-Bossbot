@@ -30,6 +30,13 @@ def recovery_window_title(path: Path | None = None) -> str | None:
     return title.strip() if isinstance(title, str) and title.strip() else None
 
 
+def lock_dir_override(path: Path | None = None) -> Path | None:
+    """The base folder for the lock files from `locks.dir`, or None for the default (%LOCALAPPDATA%)."""
+    section = load_local(path).get("locks")
+    folder = section.get("dir") if isinstance(section, dict) else None
+    return Path(folder.strip()) if isinstance(folder, str) and folder.strip() else None
+
+
 def notify_settings(path: Path | None = None) -> tuple[str, str] | None:
     """(ssh_host, command_template) when both are set under `notify:`, else None (notifications off).
     The command template contains `{msg}`, where the report text goes."""

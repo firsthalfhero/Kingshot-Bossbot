@@ -22,7 +22,7 @@ exit codes:
 
 stop the bot by creating a file named STOP in the project folder.
 
-only one instance taps at a time (ksbot.lock): a second live / dry-run process queues, and runs
+only one instance taps at a time (ksbot.lock, in the local lock folder): a second live / dry-run process queues, and runs
 its cycle in between the first one's cycles. --observe-only never waits.
 """
 

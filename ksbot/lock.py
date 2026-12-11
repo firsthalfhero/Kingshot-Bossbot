@@ -6,10 +6,15 @@ never leaves a stale lock behind. Byte 0 is the locked byte; the holder's pid / 
 mode are written as JSON from byte 1 on, which other processes can read while the lock is held
 (Windows locks are mandatory, so the locked byte itself is never read).
 
-Standard library only: supervisor.py imports this too.
+The lock files live in a local per-user folder (see `lock_dir`), never in the project folder: the
+project folder may be synced by a cloud-sync tool, which turns a file that is rewritten every few minutes
+(the watchdog's probe) into "[conflicted N]" copies.
+
+Standard library only: supervisor.py and watchdog.py import this too.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -28,6 +33,35 @@ POLL_SECONDS = 3.0
 LOG_EVERY_SECONDS = 60.0
 
 
+def _resolve_base(local_file: Path | None = None, environ=None) -> Path:
+    """The folder that holds one sub-folder per checkout: `locks.dir` of local.yml when set, else
+    %LOCALAPPDATA%\\ksbot\\locks (~/.local/state/ksbot/locks when LOCALAPPDATA is unset)."""
+    from ksbot import localsettings  # stdlib-only; reads PyYAML only if it is installed
+    override = localsettings.lock_dir_override(local_file)
+    if override is not None:
+        return override
+    environ = os.environ if environ is None else environ
+    appdata = environ.get("LOCALAPPDATA")
+    if appdata:
+        return Path(appdata) / "ksbot" / "locks"
+    return Path.home() / ".local" / "state" / "ksbot" / "locks"
+
+
+def base_dir() -> Path:
+    return _resolve_base()
+
+
+def lock_dir(root: str | Path) -> Path:
+    """The lock folder of the checkout at `root`: a short hash of its path keeps two checkouts apart
+    without writing the path itself anywhere."""
+    key = hashlib.sha1(str(Path(root).resolve()).lower().encode("utf-8")).hexdigest()[:12]
+    return base_dir() / key
+
+
+def lock_file(root: str | Path, name: str) -> Path:
+    return lock_dir(root) / name
+
+
 @dataclass(frozen=True)
 class Holder:
     pid: int | None
@@ -44,9 +78,10 @@ class Holder:
 class InstanceLock:
     """Non-blocking try-lock on `path`; see `acquire_waiting` for the queueing behaviour."""
 
-    def __init__(self, path: str | Path, mode: str = "") -> None:
+    def __init__(self, path: str | Path, mode: str = "", legacy: str | Path | None = None) -> None:
         self.path = Path(path)
         self.mode = mode
+        self.legacy = Path(legacy) if legacy is not None else None
         self._fh = None
 
     @property
@@ -65,6 +100,10 @@ class InstanceLock:
         except OSError:
             fh.close()
             return False
+        if self._legacy_held():
+            self._unlock(fh)
+            fh.close()
+            return False
         self._fh = fh
         info = {"pid": os.getpid(), "started": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S"),
                 "mode": self.mode}
@@ -72,6 +111,27 @@ class InstanceLock:
         fh.write(b"L" + json.dumps(info).encode("utf-8"))
         fh.truncate()
         return True
+
+    def _legacy_held(self) -> bool:
+        """TRANSITIONAL (remove once no process started before the lock move can still be running):
+        an old supervisor / bot holds its lock in the project folder. Look at that file read-only: never
+        create, write, truncate or delete it. Held by another process means we must not run."""
+        if self.legacy is None or not self.legacy.exists() or self.legacy.resolve() == self.path.resolve():
+            return False
+        try:
+            fd = os.open(str(self.legacy), os.O_RDWR)  # no O_CREAT
+        except OSError:
+            return False
+        fh = os.fdopen(fd, "r+b", buffering=0)
+        try:
+            try:
+                self._lock(fh)
+            except OSError:
+                return True
+            self._unlock(fh)
+            return False
+        finally:
+            fh.close()
 
     def release(self) -> None:
         fh, self._fh = self._fh, None

@@ -12,7 +12,7 @@ import pytest
 
 from ksbot import control
 from ksbot.config import config_from_dict
-from ksbot.lock import InstanceLock
+from ksbot.lock import InstanceLock, lock_file
 from ksbot.state import State
 from ksbot.status import collect as C
 from ksbot.status import server as S
@@ -277,7 +277,7 @@ def test_a_paused_start_stops_a_leftover_bot_through_the_stop_file(tmp_path, mon
     monkeypatch.setattr(sup, "ROOT", tmp_path)
     monkeypatch.setattr(sup, "ORPHAN_STOP_SECONDS", 0)
     monkeypatch.setattr(sup, "notify", lambda msg: pytest.fail(msg))
-    orphan = InstanceLock(tmp_path / "ksbot.lock", "live")
+    orphan = InstanceLock(lock_file(tmp_path, "ksbot.lock"), "live")
     assert orphan.try_acquire()
     seen = []
 
@@ -297,7 +297,7 @@ def test_a_leftover_bot_that_will_not_stop_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(sup, "STOP_WAIT_SECONDS", 0)
     sent = []
     monkeypatch.setattr(sup, "notify", lambda msg: sent.append(msg) or True)
-    orphan = InstanceLock(tmp_path / "ksbot.lock", "live")
+    orphan = InstanceLock(lock_file(tmp_path, "ksbot.lock"), "live")
     assert orphan.try_acquire()
     sup.stop_orphan_bot()
     orphan.release()
