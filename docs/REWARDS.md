@@ -9,8 +9,9 @@ All examples use placeholders; no account data lives in this file.
   `interval_hours`, `visit_recruit`).
 - Four collectors (Stage 2), all OFF in `config.yml`, none has run on the real game. Each has
   `enabled`, `interval_hours` and `max_claims_per_day` (claim taps per UTC day; reset 00:00 UTC):
-  - `rewards_daily_panel`: side panel, Daily tab. Taps the Online Rewards green tick only when the
-    row reads completed/claimable and the tick is present. With `recruit_free: true` (default false)
+  - `rewards_daily_panel`: side panel, Daily tab. Taps the green tick of each My Rewards row (Online
+    Rewards, Gourmet Feast, ...) only when the row reads completed/complete/claimable and the tick is
+    present, one row at a time with a re-read of the Daily tab between claims. With `recruit_free: true` (default false)
     it opens an Advanced/Epic row only when its text is exactly Free, and taps the recruit button
     only if its own text is exactly "Free" (no digit, price, gem, "x10" or other token). The recruit
     screen has no capture, so it is recognised by a "Recruit" title only, fails closed, and a shot
@@ -18,11 +19,13 @@ All examples use placeholders; no account data lives in this file.
   - `rewards_quests`: quest scroll, Daily then Growth tab; taps rows whose button reads exactly
     "Claim" (never "Go"), bounded. Activity-point chests are NOT tapped (claimable and claimed
     cannot be told apart without a capture); points and thresholds are only logged.
-  - `rewards_intel`: Intel Mission via the city Watchtower compass bubble (never the World map); taps "Claim All" only
-    when not locked (colour check) and the text is exactly "Claim All"; dismisses the Rewards popup
-    with BACK and re-reads.
+  - `rewards_intel`: Intel Mission via the bottom-right World button, then the grey compass on the world map
+    (the User, 2026-12-11); the Watchtower bubble is only a fallback when the World button is not read.
+    Taps "Claim All" only when not locked (brightness and saturation check) and the text is exactly
+    "Claim All"; dismisses the Rewards popup with BACK and re-reads. Returns by the Intel back arrow and the
+    map's Town button (ensure_home). Needs the private template `intel_compass_world`.
   - `rewards_storehouse`: chest bubble in the city from the private template `storehouse_bubble`;
-    inert (skipped, logged) until it is cut.
+    OFF in `config.yml` since 2026-12-11 (the My Rewards list in rewards_daily_panel claims the chest).
 - Shared rules (`ksbot/tasks/reward_collector.py`): ensure_home first and last; an unrecognised
   screen, missing template, "choose one" selector or refused claim means no claim tap, a raw shot
   `collector-<name>-<stamp>-<what>.png` in `paths.shots`, and result "skipped" (never red). Next run
@@ -47,20 +50,23 @@ bubble into `private/fixtures/`, then
 | `Claim` | button | rewards_quests |
 | `Claim All` | button | rewards_intel |
 | `Free` | button | rewards_daily_panel (recruit_free only) |
-| `online_reward_claim` | nav | rewards_daily_panel |
+| `my_rewards_claim` | nav | rewards_daily_panel (the green tick of any My Rewards row; replaces `online_reward_claim`) |
+| `world_button` | nav | rewards_intel (User, 2026-12-11; plain city only, never on the map or with the panel open) |
 | `storehouse_bubble` | nav | rewards_storehouse |
 
 The navigation targets `panel_daily_tab`, `quest_scroll`, `quest_tab_growth`, `quest_tab_daily`,
 `intel_compass` and `daily_recruit_arrow` stay allowlisted.
 
 - `quest_chest` was NOT added: activity-point chests are never tapped.
-- `world_button` was removed (nav target, detector, region and template). Intel is reached through
-  the city Intel compass / Watchtower bubble only; the World map is never opened.
+- `world_button` was removed on 2026-12-09 and re-added on 2026-12-11 by the User ("to get to the
+  watchtower without scrolling the city you can tap world (bottom right) then the compass appears above
+  the mail icon"), for rewards_intel only. The My Rewards tick generalises the old Online Rewards tick
+  ("open the slideout menu -> Daily tab -> My Rewards -> Tap green tick if available").
 - Unchanged: the deny rules, the price check, the gem check (none of the new entries is gem-exempt),
   the tap budget. A `Claim` / `Claim All` / `Free` button that shows a gem, a price or a deny word is
   still refused by TapGate. The "Free has no digit/price/gem/multi-recruit token" rule still lives in
   the recruit parser and collector.
-- All reward tasks stay `enabled: false` (and `recruit_free: false`) in `config.yml` until the User has
+- (historical) All reward tasks stay `enabled: false` (and `recruit_free: false`) in `config.yml` until the User has
   watched a first run and approves switching them on.
 
 ## Unverified

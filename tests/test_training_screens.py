@@ -90,7 +90,7 @@ def test_every_native_fixture_is_covered_by_the_regression_table():
            "building_menu_infirmary_hand_native", "disconnected_logged_in_elsewhere",
            "building_bubble_stable_after_arrow_native", "building_bubble_barracks_after_tick_native",
            "building_menu_range_hand_details_hyphen_native",
-           "building_menu_stable_hand_on_train_native"}
+           "building_menu_stable_hand_on_train_native", "panel_daily_my_rewards_native"}
     assert on_disk - new <= set(PREVIOUS_IDENTIFY), on_disk - new - set(PREVIOUS_IDENTIFY)
 
 

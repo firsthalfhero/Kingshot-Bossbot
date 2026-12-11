@@ -15,6 +15,8 @@ HUD_TOP: Box = (0, 0, 720, 100)  # animated: timers, population, resources, gems
 HUD_GEM: Box = (586, 4, 126, 52)  # orange cart + blue gem pile + balance (top right)
 HUD_VIP: Box = (586, 58, 130, 46)  # "VIP 4" badge under the gem balance
 BOTTOM_NAV: Box = (0, 1175, 720, 105)  # Conquest / Heroes / Backpack / Shop / Alliance / World
+WORLD_BUTTON_LABEL: Box = (590, 1235, 130, 45)  # label slot of the bottom-right World button (city)
+WORLD_BUTTON_ICON: Box = (600, 1175, 115, 62)  # the folded-map icon above that label
 CHAT_TICKER: Box = (0, 1095, 720, 80)  # player chat: never trust text here
 # Left-edge growth-panel tab. Closed: arrow points right at ~(15,548). Open: the tab sits
 # on the panel's right edge at ~(463,550) and the arrow points left.

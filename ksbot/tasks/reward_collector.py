@@ -99,6 +99,7 @@ class Run:
         self.remaining = max(0, task.cfg.max_claims_per_day - ctx.state.counter(self.key, self.day))
         self.claimed = 0
         self.notes: list[str] = []
+        self.last_after: Frame | None = None  # last frame after_claim looked at (evidence when it fails)
 
     # ---- evidence
     def shot(self, what: str, frame: Frame | None = None) -> None:
@@ -163,8 +164,10 @@ class Run:
     def after_claim(self, ok) -> Frame | None:
         """Re-read after a claim: a Rewards popup is dismissed with BACK (never a tap), then the
         first frame satisfying `ok` is returned (None if none does)."""
+        self.last_after = None
         for i in range(SETTLE_TRIES + 2):
             frame = self.ctx.device.screenshot()
+            self.last_after = frame
             if screens.identify(frame) == Screen.REWARD_POPUP:
                 navigation.back(self.ctx, "dismiss the rewards popup")
                 continue
@@ -189,17 +192,34 @@ class Run:
         return frame, P.parse_panel_daily(frame)
 
     def open_intel(self) -> Frame:
-        """Home -> the Watchtower compass bubble in the city -> Intel Mission, else Skip."""
+        """Home -> World button (bottom right) -> world map -> grey compass -> Intel Mission, else Skip.
+        The Watchtower bubble in the city is only a free fallback when the World button is not read.
+        The way back is ensure_home (BACK arrow out of Intel, then the map's Town button)."""
         ctx = self.ctx
         frame = navigation.ensure_home(ctx)
-        compass = P.find_intel_compass(frame)
-        if compass is None:
-            self.skip("intel-no-compass", "no Intel compass found (missing private template?)")
-        navigation.tap(ctx, compass, "open Intel Mission")
+        world = screens.find_world_button(frame)
+        if world is None:
+            bubble = P.find_intel_compass(frame)  # the city bubble template, when one is cut
+            if bubble is None:
+                self.skip("intel-no-world-button", "World button not read on the city", frame)
+            navigation.tap(ctx, bubble, "open Intel Mission (Watchtower bubble)")
+        else:
+            navigation.tap(ctx, world, "open the world map")
+            frame = self.settle(lambda f: screens.identify(f) == Screen.WORLD_MAP)
+            if frame is None:
+                self.skip("intel-world-unrecognised", "world map not recognised after the World tap")
+            compass = P.find_intel_compass(frame)
+            if compass is None:
+                self.skip("intel-no-compass", "no Intel compass found on the world map", frame)
+            navigation.tap(ctx, compass, "open Intel Mission")
         frame = self.settle(lambda f: screens.identify(f) == Screen.INTEL_MISSION)
         if frame is None:
             self.skip("intel-unrecognised", "Intel Mission not recognised after the compass tap")
         return frame
+
+    def verify_failed(self, what: str) -> None:
+        """Evidence for a claim whose result could not be verified: the last frame after_claim saw."""
+        self.shot(f"{what}-not-verified", self.last_after)
 
 
 class Collector:

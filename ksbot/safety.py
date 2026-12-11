@@ -33,11 +33,18 @@ NAV_TARGETS = frozenset({
     "menu_heal_hex",
     # reward survey / collectors (navigation to the reward screens): the side panel's Daily tab, the
     # quest scroll and its Growth / Daily tabs, the Intel compass and the side panel's recruit-row
-    # arrow (opens the recruit screen). Approved by the User 2026-12-09, together with the Online
-    # Rewards tick (rewards_daily_panel) and the Storehouse chest bubble (rewards_storehouse):
-    # tapping those two is the claim itself. No World button, no quest chest.
+    # arrow (opens the recruit screen). Approved by the User 2026-12-09, together with the My Rewards
+    # tick (rewards_daily_panel) and the Storehouse chest bubble (rewards_storehouse): tapping those
+    # two is the claim itself. No quest chest.
+    # User, 2026-12-11: (a) "to get to the watchtower without scrolling the city you can tap world
+    # (bottom right) then the compass appears above the mail icon" -> world_button, the bottom-bar
+    # World button, only on the plain city and only for rewards_intel (this supersedes the earlier
+    # "no World button" rule for that one purpose); (b) "open the slideout menu -> Daily tab -> My
+    # Rewards -> Tap green tick if available" -> my_rewards_claim (the green tick of a My Rewards row,
+    # only rewards_daily_panel; it replaces the Online-Rewards-only online_reward_claim).
     "panel_daily_tab", "quest_scroll", "quest_tab_growth", "quest_tab_daily",
-    "intel_compass", "daily_recruit_arrow", "online_reward_claim", "storehouse_bubble",
+    "intel_compass", "daily_recruit_arrow", "my_rewards_claim", "storehouse_bubble",
+    "world_button",
 })
 
 # Matched case-insensitively against every token. Leading \b on short words avoids

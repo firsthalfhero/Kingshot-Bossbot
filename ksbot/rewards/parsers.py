@@ -31,9 +31,12 @@ from ..vision import (
 
 THRESHOLD = screens.TEMPLATE_THRESHOLD
 ACTIVITY_THRESHOLDS = (40, 80, 120, 160, 215, 270, 325)  # chest points seen on the reference capture
-# A locked (greyed) Claim All button is much darker than an armed one. The locked value was measured
-# on a native capture; the armed colour has no capture, so the threshold is a guess.
+# A locked (greyed) Claim All button is darker and desaturated compared with an armed one. Measured on the
+# native capture of an armed button: mean V 160, mean S 171 (hue ~70, bright green). A greyed copy of the
+# same pixels has S 0 and V <= 122. Locked unless BOTH the brightness and the saturation are armed-like,
+# so either signal alone is enough to refuse the tap.
 _DIM_MEAN_V = 130
+_DIM_MEAN_S = 100
 
 
 def _hit(frame: Frame, name: str, region: Box):
@@ -175,8 +178,9 @@ class DailyRow:
     remaining: timedelta | None
     tick: bool  # a green tick on the row's arrow (a finished or claimable reward)
     arrow: Target | None  # nav "daily_recruit_arrow" (opens the recruit screen only); recruit rows only
-    # nav "online_reward_claim": the green tick of the Online Rewards row, only when the row reads
-    # completed / claimable AND the tick is present. Tapping it IS the claim (rewards_daily_panel).
+    # nav "my_rewards_claim": the green tick of a My Rewards row (Online Rewards, Gourmet Feast ...), only
+    # when the row reads completed / complete / claimable AND the tick is present. Tapping it IS the claim
+    # (rewards_daily_panel). Rows outside the My Rewards section never get one.
     claim: Target | None = None
 
 
@@ -185,6 +189,7 @@ class PanelDaily:
     online: DailyRow | None  # the "Online Rewards" row
     other_rewards: tuple[DailyRow, ...]  # rest of "My Rewards" (Gourmet Feast ...)
     recruit: tuple[DailyRow, ...]  # rows under "Recruit Heroes" (Advanced, Epic ...)
+    my_rewards: tuple[DailyRow, ...] = ()  # every row of the "My Rewards" section, top to bottom
 
 
 def _green_tick_at(image: np.ndarray, cy: int) -> bool:
@@ -195,7 +200,7 @@ def _green_tick_at(image: np.ndarray, cy: int) -> bool:
     return int(green.sum()) >= 40
 
 
-def _daily_row(frame: Frame, row: screens.QueueRow, with_arrow: bool, online: bool = False) -> DailyRow:
+def _daily_row(frame: Frame, row: screens.QueueRow, with_arrow: bool, claimable: bool = False) -> DailyRow:
     texts = row.texts
     rest = texts[1:]
     kind, remaining = "unknown", None
@@ -220,9 +225,9 @@ def _daily_row(frame: Frame, row: screens.QueueRow, with_arrow: bool, online: bo
     arrow = replace(row.arrow, name="daily_recruit_arrow") if (with_arrow and row.arrow) else None
     tick = _green_tick_at(frame.image, cy) if cy else False
     claim = None
-    if online and tick and kind in ("completed", "claimable"):
+    if claimable and tick and kind in ("completed", "claimable"):
         ax = R.PANEL_ARROW_COLUMN[0] + 12
-        claim = _target(frame, "nav", "online_reward_claim", (ax, cy - 25, 46, 50),
+        claim = _target(frame, "nav", "my_rewards_claim", (ax, cy - 25, 46, 50),
                         ocr(frame.image), 0.0)
     return DailyRow(texts[0] if texts else "", kind, tuple(texts), remaining, tick, arrow, claim)
 
@@ -238,12 +243,11 @@ def parse_panel_daily(frame: Frame) -> PanelDaily | None:
         return None
     mine = screens.parse_section(frame, (r"^myrewards$", (r"^conquer$", r"^recruitheroes$")))
     recruit = screens.parse_section(frame, (r"^recruitheroes$", ()))
-    rows = [_daily_row(frame, r, with_arrow=False,
-                       online=re.sub(r"[^a-z]", "", (r.texts[0] if r.texts else "").lower()) == "onlinerewards")
-            for r in mine]
+    rows = [_daily_row(frame, r, with_arrow=False, claimable=True) for r in mine]  # My Rewards only
     online = next((r for r in rows if re.sub(r"[^a-z]", "", r.label.lower()) == "onlinerewards"), None)
     others = tuple(r for r in rows if r is not online)
-    return PanelDaily(online, others, tuple(_daily_row(frame, r, with_arrow=True) for r in recruit))
+    return PanelDaily(online, others, tuple(_daily_row(frame, r, with_arrow=True) for r in recruit),
+                      tuple(rows))
 
 
 # ------------------------------------------------------------------ quest window
@@ -339,5 +343,6 @@ def parse_intel_mission(frame: Frame) -> IntelMission | None:
         claim = _target(frame, "button", "Claim All", body, tokens, seed.score)
         x, y, w, h = body
         hsv = cv2.cvtColor(frame.image[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
-        locked = float(hsv[..., 2].mean()) < _DIM_MEAN_V  # greyed-out button; no padlock template
+        locked = (float(hsv[..., 2].mean()) < _DIM_MEAN_V  # greyed-out button; no padlock template
+                  or float(hsv[..., 1].mean()) < _DIM_MEAN_S)
     return IntelMission(remaining, claim, locked, screens.find_back_arrow(frame))

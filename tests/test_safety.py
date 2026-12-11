@@ -84,3 +84,11 @@ def test_deny_or_allowlist_blocks_training_screen_buttons(name):
     assert name not in BUTTON_ALLOWLIST
     if name != "Training":
         assert deny_reason(t(name)) is not None
+
+
+def test_nav_allowlist_gained_exactly_the_two_user_approved_names_of_2026_12_11():
+    from ksbot.safety import NAV_TARGETS
+    assert {"world_button", "my_rewards_claim"} <= NAV_TARGETS
+    assert "online_reward_claim" not in NAV_TARGETS  # generalised into my_rewards_claim
+    for name in ("world_button", "my_rewards_claim"):
+        assert deny_reason(t(name, kind="nav")) is None

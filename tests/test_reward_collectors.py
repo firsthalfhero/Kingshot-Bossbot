@@ -31,14 +31,17 @@ from test_rewards import (PANEL_DAILY, QUEST_DAILY, T0, blank_frame, fake_tokens
                           panel_frame, tok)
 
 CLAIM_BUTTONS = {"Claim", "Claim All", "Free"}
-CLAIM_NAV = {"online_reward_claim", "storehouse_bubble"}
+CLAIM_NAV = {"my_rewards_claim", "storehouse_bubble"}
+WORLD_NAV = {"world_button"}  # User-approved 2026-12-11, rewards_intel only
 BOX = (100, 100, 60, 60)
 (HOME, HOME_B, PANEL, DAILY, DAILY_DONE, DAILY_RECRUIT, QUEST_D, QUEST_D2, QUEST_G, QUEST_G2, WORLD,
  INTEL, INTEL_LOCKED, INTEL_DONE, INTEL_AMBIG, RECRUIT, RECRUIT_PAID, RECRUIT_NUM, POPUP, CHOOSE,
- UNKNOWN) = (10, 11, 20, 21, 22, 23, 30, 31, 32, 33, 40, 50, 51, 52, 53, 60, 61, 62, 70, 80, 90)
+ UNKNOWN, DAILY2, DAILY2B) = (10, 11, 20, 21, 22, 23, 30, 31, 32, 33, 40, 50, 51, 52, 53, 60, 61, 62, 70, 80,
+                              90, 24, 25)
 SCREEN_OF = {
     HOME: Screen.HOME, HOME_B: Screen.HOME, PANEL: Screen.HOME_PANEL_OPEN, DAILY: Screen.HOME_PANEL_OPEN,
     DAILY_DONE: Screen.HOME_PANEL_OPEN, DAILY_RECRUIT: Screen.HOME_PANEL_OPEN,
+    DAILY2: Screen.HOME_PANEL_OPEN, DAILY2B: Screen.HOME_PANEL_OPEN,
     QUEST_D: Screen.QUEST_WINDOW, QUEST_D2: Screen.QUEST_WINDOW, QUEST_G: Screen.QUEST_WINDOW,
     QUEST_G2: Screen.QUEST_WINDOW, WORLD: Screen.WORLD_MAP, INTEL: Screen.INTEL_MISSION,
     INTEL_LOCKED: Screen.INTEL_MISSION, INTEL_DONE: Screen.INTEL_MISSION,
@@ -62,16 +65,20 @@ def daily_row(label, second, *, arrow=None, claim=None, tick=False, kind="other"
 
 def panel_daily(f):
     m = mk(f)
-    if m not in (DAILY, DAILY_DONE, DAILY_RECRUIT, CHOOSE):
+    if m not in (DAILY, DAILY_DONE, DAILY_RECRUIT, CHOOSE, DAILY2, DAILY2B):
         return None
-    armed = m in (DAILY, CHOOSE)
+    armed = m in (DAILY, CHOOSE, DAILY2)
     online = P.DailyRow("Online Rewards", "completed", ("Online Rewards", "Completed"), None, True, None,
-                        nav_t(f, "online_reward_claim") if armed else None)
+                        nav_t(f, "my_rewards_claim") if armed else None)
+    mine = [online]
+    if m in (DAILY2, DAILY2B):
+        mine.append(P.DailyRow("Gourmet Feast", "completed", ("Gourmet Feast", "Complete"), None, True,
+                               None, nav_t(f, "my_rewards_claim")))
     recruit = ()
     if m == DAILY_RECRUIT:
         recruit = (daily_row("Advanced", "Free", kind="free", arrow=nav_t(f, "daily_recruit_arrow")),
                    daily_row("Epic", "11:22:33", kind="timer", arrow=nav_t(f, "daily_recruit_arrow")))
-    return P.PanelDaily(online, (), recruit)
+    return P.PanelDaily(online, tuple(mine[1:]), recruit, tuple(mine))
 
 
 def quest_window(f):
@@ -116,7 +123,8 @@ def world(monkeypatch):
                         if int(image[0, 0, 0]) == CHOOSE else [])
     monkeypatch.setattr(screens, "find_panel_open_tab", finder("panel_open_tab", HOME))
     monkeypatch.setattr(screens, "find_panel_close_tab",
-                        finder("panel_close_tab", PANEL, DAILY, DAILY_DONE, DAILY_RECRUIT, CHOOSE))
+                        finder("panel_close_tab", PANEL, DAILY, DAILY_DONE, DAILY_RECRUIT, CHOOSE,
+                               DAILY2, DAILY2B))
     monkeypatch.setattr(screens, "find_town_tab", finder("panel_town_tab", PANEL, DAILY_RECRUIT))
     monkeypatch.setattr(screens, "find_back_arrow",
                         finder("back_arrow", INTEL, INTEL_LOCKED, INTEL_DONE, INTEL_AMBIG, RECRUIT,
@@ -128,7 +136,8 @@ def world(monkeypatch):
     monkeypatch.setattr(P, "find_quest_scroll", finder("quest_scroll", HOME))
     monkeypatch.setattr(P, "find_quest_tab", lambda f, tab: nav_t(f, f"quest_tab_{tab}")
                         if SCREEN_OF[mk(f)] is Screen.QUEST_WINDOW else None)
-    monkeypatch.setattr(P, "find_intel_compass", finder("intel_compass", HOME))
+    monkeypatch.setattr(screens, "find_world_button", finder("world_button", HOME))
+    monkeypatch.setattr(P, "find_intel_compass", finder("intel_compass", WORLD))
     monkeypatch.setattr(P, "find_storehouse_bubble",
                         lambda f: nav_t(f, "storehouse_bubble") if mk(f) == HOME_B else None)
     monkeypatch.setattr(P, "parse_panel_daily", panel_daily)
@@ -174,14 +183,43 @@ def midnight_due():
 ONLINE = [HOME, PANEL, DAILY, POPUP, DAILY_DONE, HOME]
 
 
-def test_online_reward_claimed_and_verified(world, allowed, tmp_path):
+def test_my_rewards_claimed_and_verified(world, allowed, tmp_path):
     task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, ONLINE)
     assert res.status == "ok" and "claimed 1" in res.notes and "not verified" not in res.notes
-    assert names == ["panel_open_tab", "panel_daily_tab", "online_reward_claim", "panel_close_tab"]
+    assert names == ["panel_open_tab", "panel_daily_tab", "my_rewards_claim", "panel_close_tab"]
     assert dev.backs == 1  # the Rewards popup is dismissed with BACK, never a tap
     assert ctx.state.counter("rewards_daily_panel_claims", utc_day()) == 1
     assert ctx.state.reward_due["rewards_daily_panel"] <= midnight_due()
     assert res.next_due == ctx.state.reward_due["rewards_daily_panel"]
+
+
+MULTI = [HOME, PANEL, DAILY2, POPUP, DAILY2B, POPUP, DAILY_DONE, HOME]
+
+
+def test_every_my_rewards_row_is_claimed_one_at_a_time_with_a_re_read_between(world, allowed, tmp_path):
+    task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, MULTI)
+    assert res.status == "ok" and "claimed 2" in res.notes and "not verified" not in res.notes
+    assert names == ["panel_open_tab", "panel_daily_tab", "my_rewards_claim", "my_rewards_claim",
+                     "panel_close_tab"]
+    assert "Online Rewards claimed" in res.notes and "Gourmet Feast claimed" in res.notes
+    assert dev.backs == 2  # a Rewards popup after each claim, closed with BACK only
+    assert ctx.state.counter("rewards_daily_panel_claims", utc_day()) == 2
+
+
+def test_a_row_whose_tick_stays_is_not_tapped_twice(world, allowed, tmp_path):
+    # the tick of the first row is still there after the claim: the run moves on, never re-taps that row
+    frames = [HOME, PANEL, DAILY2, POPUP, DAILY2, POPUP, DAILY_DONE, HOME]
+    task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, frames)
+    assert names.count("my_rewards_claim") == 2 and "not verified" in res.notes
+    assert shots(tmp_path, "daily-not-verified")  # evidence for the next live run
+
+
+def test_the_cap_counts_every_my_rewards_claim(world, allowed, tmp_path):
+    st = State()
+    st.bump("rewards_daily_panel_claims", utc_day(), 4)
+    task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, MULTI, state=st)
+    assert names.count("my_rewards_claim") == 1 and "cap" in res.notes
+    assert ctx.state.counter("rewards_daily_panel_claims", utc_day()) == 5
 
 
 def test_nothing_to_claim_taps_no_claim(world, allowed, tmp_path):
@@ -201,13 +239,13 @@ def test_cap_reached_means_no_claim_and_waits_for_the_reset(world, allowed, tmp_
     st.bump("rewards_daily_panel_claims", utc_day(), 5)
     task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, ONLINE, state=st)
     assert res.status == "skipped" and "cap" in res.notes
-    assert "online_reward_claim" not in names and ctx.state.reward_due["rewards_daily_panel"] == midnight_due()
+    assert "my_rewards_claim" not in names and ctx.state.reward_due["rewards_daily_panel"] == midnight_due()
 
 
 def test_choose_one_means_no_claim_and_an_alert(world, allowed, tmp_path, caplog):
     caplog.set_level(logging.WARNING)
     task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, [HOME, PANEL, CHOOSE, HOME])
-    assert res.status == "skipped" and "online_reward_claim" not in names
+    assert res.status == "skipped" and "my_rewards_claim" not in names
     assert any("choose-one" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
     assert shots(tmp_path, "choose-one")
 
@@ -215,10 +253,10 @@ def test_choose_one_means_no_claim_and_an_alert(world, allowed, tmp_path, caplog
 def test_claim_refused_by_the_gem_check_is_skipped_and_not_counted(world, tmp_path, monkeypatch):
     real = device_mod.TapGate._check
     monkeypatch.setattr(device_mod.TapGate, "_check", lambda self, t: (
-        "gem icon/price near target" if t.name == "online_reward_claim" else real(self, t)))
+        "gem icon/price near target" if t.name == "my_rewards_claim" else real(self, t)))
     task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, ONLINE)
     assert res.status == "skipped" and "gem icon/price near target" in res.notes
-    assert names.count("online_reward_claim") == 1  # attempted once, refused by the gate
+    assert names.count("my_rewards_claim") == 1  # attempted once, refused by the gate
     assert ctx.state.counter("rewards_daily_panel_claims", utc_day()) == 0
 
 
@@ -319,31 +357,65 @@ def test_quests_claim_with_a_price_on_the_button_is_refused_by_the_gate(world, t
 
 
 # ------------------------------------------------------------------ C: intel
-INTEL_RUN = [HOME, INTEL, POPUP, INTEL_DONE, HOME]
+INTEL_RUN = [HOME, WORLD, INTEL, POPUP, INTEL_DONE, WORLD, HOME]
 
 
-def test_intel_claim_all_when_armed(world, allowed, tmp_path):
+def test_intel_claim_all_when_armed_via_the_world_route_and_back_home(world, allowed, tmp_path):
     _, res, ctx, dev, names = go(tmp_path, rewards_intel.RewardsIntelTask, INTEL_RUN)
     assert res.status == "ok" and "claimed 1" in res.notes and "not verified" not in res.notes
-    assert names == ["intel_compass", "Claim All", "back_arrow"]  # the city compass only, never World
-    assert "world_button" not in rewards_intel.RewardsIntelTask.NAV
+    # World button -> compass on the map -> Claim All (popup closed by BACK) -> back arrow out of Intel
+    # -> the map's Town button -> city
+    assert names == ["world_button", "intel_compass", "Claim All", "back_arrow", "world_town_button"]
+    assert dev.backs == 1 and dev.taps and mk(dev.last_frame) == HOME
+    assert rewards_intel.RewardsIntelTask.NAV == frozenset({"world_button", "intel_compass"})
+
+
+def test_intel_unverified_claim_saves_evidence(world, allowed, tmp_path):
+    frames = [HOME, WORLD, INTEL, POPUP, INTEL, INTEL, INTEL, INTEL, INTEL, INTEL, INTEL, INTEL_DONE, WORLD,
+              HOME]
+    _, res, _, _, names = go(tmp_path, rewards_intel.RewardsIntelTask, frames)
+    assert "not verified" in res.notes and shots(tmp_path, "intel-not-verified")
+
+
+def test_intel_falls_back_to_the_watchtower_bubble_when_the_world_button_is_not_read(
+        world, allowed, tmp_path, monkeypatch):
+    monkeypatch.setattr(screens, "find_world_button", lambda f: None)
+    monkeypatch.setattr(P, "find_intel_compass", finder("intel_compass", HOME))
+    _, res, ctx, dev, names = go(tmp_path, rewards_intel.RewardsIntelTask,
+                                 [HOME, INTEL, POPUP, INTEL_DONE, HOME])
+    assert res.status == "ok" and names == ["intel_compass", "Claim All", "back_arrow"]
+
+
+def test_intel_world_route_stops_when_the_map_is_not_recognised(world, allowed, tmp_path):
+    _, res, ctx, dev, names = go(tmp_path, rewards_intel.RewardsIntelTask,
+                                 [HOME, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, HOME])
+    assert res.status == "skipped" and names[0] == "world_button" and "intel_compass" not in names
+    assert shots(tmp_path, "intel-world-unrecognised")
+
+
+def test_intel_without_the_compass_on_the_map_is_skipped_and_comes_back(world, allowed, tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "find_intel_compass", lambda f: None)
+    _, res, ctx, dev, names = go(tmp_path, rewards_intel.RewardsIntelTask, [HOME, WORLD, HOME])
+    assert res.status == "skipped" and "no Intel compass" in res.notes
+    assert names == ["world_button", "world_town_button"] and shots(tmp_path, "intel-no-compass")
 
 
 def test_intel_locked_means_no_tap(world, allowed, tmp_path):
     _, res, ctx, dev, names = go(tmp_path, rewards_intel.RewardsIntelTask,
-                                 [HOME, INTEL_LOCKED, HOME])
+                                 [HOME, WORLD, INTEL_LOCKED, WORLD, HOME])
     assert res.status == "ok" and "Claim All" not in names and "locked" in res.notes
 
 
 def test_intel_ambiguous_button_text_means_no_tap_and_a_shot(world, allowed, tmp_path):
     _, res, ctx, dev, names = go(tmp_path, rewards_intel.RewardsIntelTask,
-                                 [HOME, INTEL_AMBIG, HOME])
+                                 [HOME, WORLD, INTEL_AMBIG, WORLD, HOME])
     assert res.status == "skipped" and "Claim All" not in names and shots(tmp_path, "ambiguous")
 
 
 def test_intel_not_recognised_cap_and_refusal(world, allowed, tmp_path):
     t = rewards_intel.RewardsIntelTask
-    _, res, _, _, names = go(tmp_path, t, [HOME, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, HOME])
+    _, res, _, _, names = go(tmp_path, t, [HOME, WORLD, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN,
+                                           UNKNOWN, HOME])
     assert res.status == "skipped" and "Claim All" not in names and shots(tmp_path, "unrecognised")
     st = State()
     st.bump("rewards_intel_claims", utc_day(), 5)
@@ -351,11 +423,12 @@ def test_intel_not_recognised_cap_and_refusal(world, allowed, tmp_path):
     assert res.status == "skipped" and "Claim All" not in names
 
 
-def test_intel_without_a_city_compass_is_skipped_and_never_opens_the_world_map(world, tmp_path, monkeypatch):
+def test_intel_without_a_world_button_or_bubble_taps_nothing(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(screens, "find_world_button", lambda f: None)
     monkeypatch.setattr(P, "find_intel_compass", lambda f: None)
     _, res, ctx, dev, names = go(tmp_path, rewards_intel.RewardsIntelTask, [HOME])
-    assert res.status == "skipped" and "no Intel compass" in res.notes and names == []
-    assert shots(tmp_path, "intel-no-compass")
+    assert res.status == "skipped" and "World button not read" in res.notes and names == []
+    assert shots(tmp_path, "intel-no-world-button")
 
 
 # ------------------------------------------------------------------ missing private template
@@ -384,7 +457,7 @@ def no_templates(monkeypatch, tmp_path):
     monkeypatch.setattr(private, "_cache", {})
 
 
-WAITING = [(rewards_intel.RewardsIntelTask, "intel_compass_bubble"),
+WAITING = [(rewards_intel.RewardsIntelTask, "intel_compass_world"),
            (rewards_storehouse.RewardsStorehouseTask, "storehouse_bubble")]
 
 
@@ -425,7 +498,7 @@ def test_missing_template_warns_once_per_name_per_process(no_templates, tmp_path
         P.city_bubbles(frame)
     warned = [r.getMessage() for r in caplog.records
               if r.levelno >= logging.WARNING and "private template" in r.getMessage()]
-    for name in ("intel_compass_bubble", "storehouse_bubble"):
+    for name in ("intel_compass_world", "storehouse_bubble"):
         assert sum(f"private template {name} not found" in m for m in warned) == 1, warned
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING
                 and "private template" not in r.getMessage()]
@@ -502,12 +575,39 @@ def test_approved_nav_targets_pass_the_gate_when_clean(tmp_path, name):
     assert out.refused is None and out.simulated
 
 
-@pytest.mark.parametrize("name", ["quest_chest", "world_button"])
-def test_quest_chest_and_world_button_are_refused_as_unknown_nav(tmp_path, name):
+@pytest.mark.parametrize("name", ["quest_chest", "online_reward_claim"])
+def test_quest_chest_and_the_retired_online_tick_name_are_refused_as_unknown_nav(tmp_path, name):
     assert name not in NAV_TARGETS
     dev, gate, f = make_gate(tmp_path)
     out = gate.tap(Target("nav", name, BOX, f.id), reason="t")
     assert out.refused and "unknown" in out.refused
+
+
+def test_world_button_is_allowlisted_clean_and_checked_like_any_nav_target(tmp_path):
+    assert "world_button" in NAV_TARGETS
+    assert not {"world_button"} & (device_mod.GEM_EXEMPT_NAV_TARGETS | device_mod.TIGHT_GEM_NAV_TARGETS)
+    dev, gate, f = make_gate(tmp_path)
+    assert gate.tap(Target("nav", "world_button", BOX, f.id, ("World",)), reason="t").refused is None
+    for texts in (("World", "1,000"), ("Shop", "Buy")):
+        assert gate.tap(Target("nav", "world_button", BOX, f.id, texts), reason="t").refused
+    dev, gate, f = make_gate(tmp_path, gem=True)
+    assert gate.tap(Target("nav", "world_button", BOX, f.id), reason="t").refused == "gem icon/price near target"
+
+
+def test_only_rewards_intel_may_tap_world_button(tmp_path):
+    dev, gate, f = make_gate(tmp_path, live=True)
+    for cls in (DP.RewardsDailyPanelTask, rewards_quests.RewardsQuestsTask,
+                rewards_storehouse.RewardsStorehouseTask):
+        out = RC.CollectorGate(gate, cls.NAV, cls.BUTTONS).tap(Target("nav", "world_button", BOX, f.id),
+                                                               reason="t")
+        assert "collector whitelist" in out.refused, cls
+    cls = rewards_intel.RewardsIntelTask
+    assert RC.CollectorGate(gate, cls.NAV, cls.BUTTONS).tap(
+        Target("nav", "world_button", BOX, f.id), reason="t").refused is None
+    assert "world_button" not in RS.SURVEY_NAV | RS.LEAVE_NAV  # not in LEAVE_NAV or the survey
+    for task_cls in (DP.RewardsDailyPanelTask, rewards_quests.RewardsQuestsTask,
+                     rewards_storehouse.RewardsStorehouseTask):
+        assert "world_button" not in task_cls.NAV
 
 
 @pytest.mark.parametrize("name", sorted(CLAIM_BUTTONS))
@@ -556,7 +656,7 @@ def test_free_with_a_number_or_price_is_refused_by_the_recruit_rule(extra):
     assert not DP.free_button_ok(Target("button", "Free", BOX, 1, (extra,)))
 
 
-@pytest.mark.parametrize("cls,own", [(DP.RewardsDailyPanelTask, {"Free", "online_reward_claim"}),
+@pytest.mark.parametrize("cls,own", [(DP.RewardsDailyPanelTask, {"Free", "my_rewards_claim"}),
                                      (rewards_quests.RewardsQuestsTask, {"Claim"}),
                                      (rewards_intel.RewardsIntelTask, {"Claim All"}),
                                      (rewards_storehouse.RewardsStorehouseTask, {"storehouse_bubble"})])
@@ -569,9 +669,9 @@ def test_each_collector_gate_lets_through_only_its_own_claims(world, allowed, tm
     for name in CLAIM_BUTTONS:
         out = g.tap(Target("button", name, BOX, f.id, (name,)), reason="t")
         assert (out.refused is None) == (name in own), name
-    for name in CLAIM_NAV:
+    for name in CLAIM_NAV | WORLD_NAV:
         out = g.tap(Target("nav", name, BOX, f.id), reason="t")
-        assert (out.refused is None) == (name in own), name
+        assert (out.refused is None) == (name in own or (name in WORLD_NAV and cls is rewards_intel.RewardsIntelTask)), name
     for t in (Target("button", "Upgrade", BOX, f.id, ("Upgrade",)), Target("nav", "queue_arrow", BOX, f.id),
               Target("nav", "tech_node", BOX, f.id)):
         assert "collector whitelist" in g.tap(t, reason="t").refused
@@ -589,7 +689,7 @@ def test_survey_gate_still_refuses_every_claim_name(tmp_path):
         assert "survey whitelist" in g.tap(Target("button", name, BOX, f.id, (name,)), reason="t").refused
     for name in CLAIM_NAV:
         assert "survey whitelist" in g.tap(Target("nav", name, BOX, f.id), reason="t").refused
-    assert not (RS.SURVEY_NAV | RS.LEAVE_NAV) & (CLAIM_BUTTONS | CLAIM_NAV)
+    assert not (RS.SURVEY_NAV | RS.LEAVE_NAV) & (CLAIM_BUTTONS | CLAIM_NAV | WORLD_NAV)
 
 
 def test_collector_whitelists_hold_no_other_collectors_claim():
@@ -619,11 +719,12 @@ def test_collector_config_defaults_off_and_validated():
                             ).tasks.rewards_daily_panel.recruit_free
 
 
-def test_live_config_yml_has_collectors_on_and_recruit_off():
+def test_live_config_yml_has_three_collectors_on_storehouse_off_and_recruit_off():
     from pathlib import Path
     t = load_config(Path(__file__).parent.parent / "config.yml").tasks
-    for n in ("rewards_daily_panel", "rewards_quests", "rewards_intel", "rewards_storehouse"):
+    for n in ("rewards_daily_panel", "rewards_quests", "rewards_intel"):
         assert getattr(t, n).enabled is True  # on 2026-12-11 (the User approved)
+    assert t.rewards_storehouse.enabled is False  # redundant: the My Rewards list claims the chest
     assert t.rewards_daily_panel.recruit_free is False
 
 
@@ -672,15 +773,28 @@ def test_recruit_free_button_fails_closed(monkeypatch, extra):
     assert P.parse_recruit_screen(blank_frame()).free_button is None
 
 
-def test_online_claim_needs_the_green_tick(monkeypatch):
+def test_my_rewards_claim_needs_the_green_tick(monkeypatch):
     fake_tokens(monkeypatch, PANEL_DAILY)
     f = panel_frame()
     assert P.parse_panel_daily(f).online.claim is None  # completed but no tick: nothing to tap
     img = f.image.copy()
     img[340:440, 380:430] = (40, 200, 60)  # a green tick at the Online Rewards row
     ticked = type(f)(img, 2, f.taken_at)
-    claim = P.parse_panel_daily(ticked).online.claim
-    assert claim is not None and (claim.kind, claim.name) == ("nav", "online_reward_claim")
+    daily = P.parse_panel_daily(ticked)
+    claim = daily.online.claim
+    assert claim is not None and (claim.kind, claim.name) == ("nav", "my_rewards_claim")
+    assert [r.label for r in daily.my_rewards] == ["Online Rewards", "Gourmet Feast"]
+
+
+def test_a_tick_outside_the_my_rewards_section_never_gets_a_claim_target(monkeypatch):
+    fake_tokens(monkeypatch, PANEL_DAILY)
+    f = panel_frame()
+    img = f.image.copy()
+    for cy in (584, 699, 776):  # Conquer row, Advanced and Epic rows
+        img[cy - 25:cy + 25, 380:430] = (40, 200, 60)
+    daily = P.parse_panel_daily(type(f)(img, 2, f.taken_at))
+    assert all(r.claim is None for r in daily.recruit + daily.other_rewards)
+    assert all(r.label != "Rebel Conquest Idle Income" for r in daily.my_rewards)
 
 
 def test_quest_claim_button_only_when_it_reads_exactly_claim(monkeypatch):
