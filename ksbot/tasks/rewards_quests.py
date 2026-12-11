@@ -68,12 +68,13 @@ class RewardsQuestsTask(Collector):
             run.claim(claims[0].claim, f"claim a {tab} mission")
             after = run.after_claim(lambda f: P.parse_quest_window(f) is not None)
             if after is None:
-                run.shot(f"{tab}-after-claim-unrecognised")
+                run.shot(f"{tab}-after-claim-unrecognised", run.last_after)
                 run.note(f"{tab}: window not read after a claim; stopping")
                 return None
             left = sum(1 for m in P.parse_quest_window(after).missions if m.claim is not None)
             frame = after
             if left >= len(claims):
+                run.verify_failed(tab)
                 run.note(f"{tab}: claim not verified (Claim rows {len(claims)} -> {left}); stopping")
                 return frame
         run.note(f"{tab}: stopped at {MAX_CLAIMS_PER_TAB} claims this run")

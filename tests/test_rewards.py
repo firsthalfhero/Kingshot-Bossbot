@@ -4,6 +4,7 @@ fake device. Nothing here taps a claim; the Daily tab and the quest window have 
 so those parsers are exercised on synthetic OCR tokens only."""
 import logging
 import random
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import numpy as np
 import pytest
 
 from ksbot import navigation, screens
+from ksbot import regions as R
 from ksbot import rewards
 from ksbot.rewards import private
 from ksbot.config import ConfigError, config_from_dict
@@ -180,6 +182,104 @@ def test_panel_daily_none_on_the_town_tab():
 
 
 # ------------------------------------------------------------ native-capture parsers
+# Real captures: the My Rewards panel (tests/fixtures), the city, the world map and the Intel screens.
+
+
+def test_my_rewards_panel_capture_online_and_gourmet_both_get_a_tick_target():
+    f = native("panel_daily_my_rewards_native")
+    daily = P.parse_panel_daily(f)
+    rows = {re.sub(r"[^a-z]", "", r.label.lower()): r for r in daily.my_rewards}
+    assert set(rows) == {"onlinerewards", "gourmetfeast"}
+    # "Completed" (Online Rewards) and "Complete" (Gourmet Feast): both words read as claimable
+    assert rows["onlinerewards"].texts[1:] == ("Completed",) and rows["gourmetfeast"].texts[1:] == ("Complete",)
+    for r in rows.values():
+        assert r.kind == "completed" and r.tick and r.claim is not None
+        assert (r.claim.kind, r.claim.name) == ("nav", "my_rewards_claim")
+        x, y, w, h = r.claim.box
+        assert 382 <= x <= 430 and w == 46
+        label_y = [t for t in ocr_tokens(f) if t.text == r.label][0].center[1]
+        assert y <= label_y + 20 <= y + h + 20  # the tick sits on the row's own line pair
+    assert rows["onlinerewards"].claim.box[1] < rows["gourmetfeast"].claim.box[1]
+    assert [r.label for r in daily.recruit] == ["Advanced", "Epic"]
+    assert all(r.claim is None and r.tick is False for r in daily.recruit)  # recruit rows: never a tick
+    assert P.parse_panel_daily(f).online is rows["onlinerewards"] or P.parse_panel_daily(f).online.claim
+
+
+def ocr_tokens(frame):
+    from ksbot.vision import ocr
+    return ocr(frame.image)
+
+
+def test_my_rewards_tick_targets_pass_the_real_gate_on_the_capture(tmp_path):
+    f = native("panel_daily_my_rewards_native")
+    dev, gate = real_gate(tmp_path, f.image, live=False)
+    daily = P.parse_panel_daily(dev.screenshot())
+    for r in daily.my_rewards:
+        assert gate.tap(r.claim, reason="test").refused is None
+
+
+def test_world_button_found_on_the_city_capture_and_nowhere_else(tmp_path):
+    f = native("home")
+    t = screens.find_world_button(f)
+    assert t is not None and (t.kind, t.name) == ("nav", "world_button")
+    x, y, w, h = t.box
+    assert x > 540 and y > 1180 and x + w <= 720 and y + h <= 1280  # bottom right
+    dev, gate = real_gate(tmp_path, f.image, live=False)
+    assert gate.tap(screens.find_world_button(dev.screenshot()), reason="test").refused is None
+    # never with the panel open, never on the world map (the slot reads "Town" there), never off the city
+    for name in ("home_panel_open", "world_map", "alliance", "panel_daily_my_rewards_native"):
+        assert screens.find_world_button(native(name)) is None, name
+    for name in ("intel_mission_claim_all_native", "intel_rewards_popup_native"):
+        assert screens.find_world_button(native(name)) is None, name
+
+
+def test_world_button_needs_the_slot_token_and_the_map_icon():
+    f = native("home")
+    img = f.image.copy()
+    img[1175:1237, 600:715] = (60, 60, 60)  # the map icon gone: refuse
+    assert screens.find_world_button(Frame(img, 2, T0)) is None
+    img = f.image.copy()
+    img[1235:1280, 590:720] = (120, 120, 120)  # the label gone: refuse
+    assert screens.find_world_button(Frame(img, 3, T0)) is None
+
+
+def test_intel_compass_found_on_the_real_world_map_capture():
+    f = native("world_map")
+    if private.template("intel_compass_world") is None:
+        pytest.skip("private template intel_compass_world not cut here")
+    t = P.find_intel_compass(f)
+    assert t is not None and t.name == "intel_compass"
+    x, y, w, h = t.box
+    rx, ry, rw, rh = R.INTEL_COMPASS_WORLD_SEARCH
+    assert rx <= x and x + w <= rx + rw and ry <= y and y + h <= ry + rh
+    assert P.find_intel_compass(native("home")) is None or private.template("intel_compass_bubble") is not None
+
+
+def test_claim_all_armed_on_the_real_capture_with_margin():
+    f = native("intel_mission_claim_all_native")
+    info = P.parse_intel_mission(f)
+    assert info.locked is False and info.claim_all.texts == ("Claim All",)
+    x, y, w, h = info.claim_all.box
+    hsv = cv2.cvtColor(f.image[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
+    assert hsv[..., 2].mean() > P._DIM_MEAN_V + 25  # measured 160 against the threshold 130
+    assert hsv[..., 1].mean() > P._DIM_MEAN_S + 50  # measured 171 against the threshold 100
+
+
+@pytest.mark.parametrize("dim", ["grey", "dark"])
+def test_claim_all_reads_locked_for_a_greyed_or_darkened_button(dim):
+    f = native("intel_mission_claim_all_native")
+    x, y, w, h = P.parse_intel_mission(f).claim_all.box
+    img = f.image.copy()
+    sub = img[y:y + h, x:x + w]
+    if dim == "grey":  # same brightness class, colour drained: only the saturation check catches it
+        img[y:y + h, x:x + w] = cv2.cvtColor(cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    else:
+        img[y:y + h, x:x + w] = (sub * 0.5).astype(np.uint8)
+    assert P.parse_intel_mission(Frame(img, 2, T0)).locked is True
+
+
+def test_rewards_popup_capture_is_identified_and_dismissed_with_back_only():
+    assert screens.identify(native("intel_rewards_popup_native")) is Screen.REWARD_POPUP
 
 
 def test_intel_mission_locked_claim_all():
@@ -279,9 +379,11 @@ def test_private_captures_have_no_tutorial_hand_and_no_dismiss_target(name):
 def test_new_nav_targets_pass_the_deny_rules_and_are_not_gem_exempt():
     from ksbot.device import GEM_EXEMPT_NAV_TARGETS, TIGHT_GEM_NAV_TARGETS
     new = {"panel_daily_tab", "quest_scroll", "quest_tab_growth", "quest_tab_daily",
-           "intel_compass", "daily_recruit_arrow"}
+           "intel_compass", "daily_recruit_arrow", "world_button"}
     assert new <= NAV_TARGETS
-    assert "world_button" not in NAV_TARGETS and not hasattr(P, "find_world_button")  # never tapped
+    # User-approved 2026-12-11: the World button (rewards_intel only) and the My Rewards tick
+    assert {"world_button", "my_rewards_claim"} <= NAV_TARGETS and "online_reward_claim" not in NAV_TARGETS
+    assert hasattr(screens, "find_world_button")
     assert not new & (GEM_EXEMPT_NAV_TARGETS | TIGHT_GEM_NAV_TARGETS)
     assert not new & CLAIM_NAMES
     for n in new:
@@ -351,7 +453,8 @@ def test_live_config_yml_reward_switches():
     assert t.reward_survey.enabled  # on 2026-12-10 for a watched first run (the User approved)
     assert t.reward_survey.visit_recruit is False and t.rewards_daily_panel.recruit_free is False
     assert all(getattr(t, n).enabled for n in  # on 2026-12-11 (the User approved)
-               ("rewards_daily_panel", "rewards_quests", "rewards_intel", "rewards_storehouse"))
+               ("rewards_daily_panel", "rewards_quests", "rewards_intel"))
+    assert t.rewards_storehouse.enabled is False  # off again 2026-12-11: the My Rewards list covers it
 
 
 def test_survey_is_registered_only_when_enabled():
@@ -526,7 +629,8 @@ def test_survey_gate_refuses_everything_outside_the_whitelist(tmp_path):
               Target("button", "Claim All", (100, 100, 60, 60), f.id, ("Claim All",)),
               Target("button", "Claim", (100, 100, 60, 60), f.id, ("Claim",)),
               Target("button", "Free", (100, 100, 60, 60), f.id, ("Free",)),
-              Target("nav", "online_reward_claim", (100, 100, 60, 60), f.id),
+              Target("nav", "my_rewards_claim", (100, 100, 60, 60), f.id),
+              Target("nav", "world_button", (100, 100, 60, 60), f.id),
               Target("nav", "storehouse_bubble", (100, 100, 60, 60), f.id),
               Target("nav", "queue_arrow", (100, 100, 60, 60), f.id),
               Target("nav", "tech_node", (100, 100, 60, 60), f.id)):

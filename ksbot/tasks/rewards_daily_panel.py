@@ -1,8 +1,12 @@
-"""Collector A: the side panel's Daily tab. Online Rewards claim, and (only when `recruit_free` is
-on) the free hero recruits. See ksbot/tasks/reward_collector.py for the shared safety rules.
+"""Collector A: the side panel's Daily tab. The "My Rewards" claims (Online Rewards, Gourmet Feast, the
+Storehouse chest ...), and (only when `recruit_free` is on) the free hero recruits. See
+ksbot/tasks/reward_collector.py for the shared safety rules.
 
-Online Rewards: the green tick is tapped only when parse_panel_daily reads the row as completed or
-claimable AND the tick is present. Free recruit: a row is opened only when its second line reads
+My Rewards: a row's green tick is tapped only when parse_panel_daily reads the row, inside the My Rewards
+section, as completed / complete / claimable AND the tick is present. One row at a time: after each claim
+the Daily tab is read again (positively recognised, re-opened if need be) before the next.
+
+Free recruit: a row is opened only when its second line reads
 exactly "Free"; on the recruit screen the button is tapped only if its own OCR text is exactly
 "Free" with no digit, price, gem or multi-recruit token inside it (parse_recruit_screen); anything
 else backs out. Nothing is bought; no bag item is used.
@@ -18,6 +22,7 @@ from ksbot.screens import Screen
 from ksbot.tasks.reward_collector import Collector, Run
 
 RECRUIT_ROWS = ("advanced", "epic")
+MAX_MY_REWARDS_CLAIMS = 6  # bounded loop; the per-day cap applies as well
 
 
 def _letters(text: str) -> str:
@@ -40,32 +45,47 @@ def free_button_ok(button) -> bool:
 class RewardsDailyPanelTask(Collector):
     name = "rewards_daily_panel"
     NAV = frozenset({"panel_open_tab", "panel_daily_tab", "panel_town_tab", "daily_recruit_arrow",
-                     "online_reward_claim"})
+                     "my_rewards_claim"})
     BUTTONS = frozenset({"Free"})
 
     def collect(self, run: Run) -> None:
         frame, daily = run.open_daily()
         run.ctx.log.info("daily panel: online=%s recruit=%s", daily.online,
                          [(r.label, r.kind, r.texts) for r in daily.recruit])
-        self._online(run, frame, daily)
+        self._my_rewards(run, frame, daily)
         if self.cfg.recruit_free:
             self._recruits(run)
 
-    # ---- Online Rewards
-    def _online(self, run: Run, frame, daily) -> None:
+    # ---- My Rewards
+    def _my_rewards(self, run: Run, frame, daily) -> None:
         online = daily.online
         if online is None:
-            run.note("Online Rewards row not read; nothing tapped")
-            return
-        if online.claim is None:
+            run.note("Online Rewards row not read")
+        elif online.claim is None:
             run.note(f"Online Rewards: {online.kind}, tick={online.tick}; nothing to claim")
-            return
-        run.choose_one(frame)
-        run.claim(online.claim, "claim Online Rewards")
-        after = run.after_claim(lambda f: P.parse_panel_daily(f) is not None)
-        row = P.parse_panel_daily(after).online if after is not None else None
-        done = after is not None and (row is None or row.claim is None)
-        run.note("Online Rewards claimed" + ("" if done else " (not verified: tick still there or panel unread)"))
+        tried: set[str] = set()  # a row is tapped at most once per run, whatever the re-read says
+        for _ in range(MAX_MY_REWARDS_CLAIMS):
+            row = next((r for r in daily.my_rewards
+                        if r.claim is not None and _letters(r.label) not in tried), None)
+            if row is None:
+                return
+            tried.add(_letters(row.label))
+            run.choose_one(frame)
+            run.claim(row.claim, f"claim My Rewards: {row.label}")
+            after = run.after_claim(lambda f: P.parse_panel_daily(f) is not None)
+            again = P.parse_panel_daily(after) if after is not None else None
+            left = None
+            if again is not None:
+                left = next((r for r in again.my_rewards if _letters(r.label) == _letters(row.label)), None)
+            done = again is not None and (left is None or left.claim is None)
+            if not done:
+                run.verify_failed("daily")
+            run.note(f"{row.label} claimed" + ("" if done else " (not verified: tick still there or panel unread)"))
+            if again is None:  # the panel is not showing: open the Daily tab again before the next claim
+                frame, again = run.open_daily()
+            else:
+                frame = after
+            daily = again
 
     # ---- free recruits
     def _recruits(self, run: Run) -> None:

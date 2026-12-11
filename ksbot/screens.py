@@ -145,6 +145,34 @@ def find_nav_alliance(frame: Frame) -> Target | None:
     return _label_target(frame, R.BOTTOM_NAV, r"^alliance$", "nav_alliance", (8, 22, 8, 6))
 
 
+_WORLD_ICON_MIN_TEAL = 600  # teal map pixels in WORLD_BUTTON_ICON: ~2600 on the city, 0 elsewhere
+
+
+def find_world_button(frame: Frame) -> Target | None:
+    """The bottom-right World button of the plain city (nav "world_button"; only rewards_intel taps it,
+    to reach the world-map compass). Offered only on Screen.HOME (never with the panel open, never on
+    the world map, where the same slot reads "Town"). The bold label is often misread ("PHOM"), so the
+    slot must hold exactly one letters-only token of 3-6 characters (any deny word or digit still
+    makes the gate refuse it) AND the folded-map icon above it must show its teal fill."""
+    if identify(frame) != Screen.HOME:
+        return None
+    tokens = ocr(frame.image)
+    sx, sy, sw, sh = R.WORLD_BUTTON_LABEL
+    slot = [t for t in tokens if sx <= t.center[0] <= sx + sw and sy <= t.center[1] <= sy + sh]
+    if len(slot) != 1 or not re.fullmatch(r"[A-Za-z]{3,6}", slot[0].text.strip()):
+        return None
+    ix, iy, iw, ih = R.WORLD_BUTTON_ICON
+    hsv = cv2.cvtColor(frame.image[iy:iy + ih, ix:ix + iw], cv2.COLOR_BGR2HSV)
+    teal = (hsv[..., 0] >= 75) & (hsv[..., 0] <= 100) & (hsv[..., 1] > 90) & (hsv[..., 2] > 100)
+    if int(teal.sum()) < _WORLD_ICON_MIN_TEAL:
+        return None
+    x, y, w, h = slot[0].box
+    # The box hugs the label: the gem detector looks 12 px around it, and a box that includes the icon
+    # (teal-blue map) would be refused. Tapping the label presses the whole button.
+    return _target(frame, "nav", "world_button", (max(0, x - 4), max(0, y - 2), w + 8, h + 4),
+                   tokens, slot[0].score)
+
+
 def find_war_tile(frame: Frame) -> Target | None:
     """First tile of the Alliance grid. Its label is often mis-OCRed ("JeM"), so the
     crossed-swords icon template is the primary detector; OCR "War" is the fallback."""
