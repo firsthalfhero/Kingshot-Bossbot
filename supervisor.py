@@ -9,7 +9,9 @@ anything) and saves the diagnosis to logs/diagnosis-<time>.txt. At most one diag
 The supervisor never restarts a bot that crashed; to stop everything create the STOP file (or Ctrl+C).
 The status page's buttons write a CONTROL file (ksbot/control.py): stop = stop the bot but keep the
 supervisor and page up (PAUSED file), start = run the bot again, restart = stop the bot and the page and
-launch a fresh supervisor (picks up merged code).
+launch a fresh supervisor (picks up merged code). "play <minutes>" is Stop with an expiry (the User is playing
+the account): PAUSED records the resume time, and this loop starts the bot again then (control.resume_due),
+or earlier on "resume" / Start. See ksbot/control.py.
 PAUSED survives a supervisor that dies: the next one (started by watchdog.py or by hand) brings up the page
 but no bot until Start is pressed. Restart ends the pause. The STOP file the supervisor writes to stop its
 bot carries control.OWN_STOP_TEXT; it never overwrites or removes any other STOP.
@@ -359,6 +361,23 @@ def stop_orphan_bot() -> None:
         control.clear_own_stop(ROOT)
 
 
+def _now() -> float:
+    return time.time()  # one place to fake in tests
+
+
+def start_bot(py: str, why: str):
+    """Start the bot live and end any pause (Start, and a playing pause's resume, both come here)."""
+    control.set_paused(ROOT, False)
+    proc = subprocess.Popen([py, "-m", "ksbot", "--live"], cwd=ROOT, creationflags=NO_WINDOW)
+    print(f"[supervisor] bot started (pid {proc.pid})")
+    log_event(f"bot started pid {proc.pid} ({why})")
+    return proc
+
+
+def _clock(epoch: float) -> str:
+    return datetime.datetime.fromtimestamp(epoch).strftime("%H:%M")
+
+
 def beat() -> None:
     try:
         (ROOT / control.HEARTBEAT_FILE).write_text(datetime.datetime.now().isoformat(), encoding="ascii")
@@ -406,6 +425,9 @@ def _main() -> int:
     if control.pending(ROOT) == "stop":  # pressed while no supervisor was there to act on it
         control.set_paused(ROOT, True)
     control.clear(ROOT)  # any other request left from before this start is stale
+    if control.resume_due(ROOT, _now()):  # a playing pause that ended (or cannot be trusted) while we were away
+        log_event("playing pause over at supervisor start: the bot starts normally")
+        control.set_paused(ROOT, False)
     paused = control.is_paused(ROOT)
     proc = None
     if not paused:
@@ -417,8 +439,13 @@ def _main() -> int:
     if paused:
         print("[supervisor] PAUSED: not starting the bot until Start is pressed on the status page")
         stop_orphan_bot()
-        notify("supervisor started; the bot stays stopped because Stop was pressed on the status page. "
-               "Press Start there to run it. " + status_line())
+        until = control.playing_until(ROOT, _now())
+        if until is not None:
+            notify(f"supervisor started; the bot stays stopped while you play and starts again at {_clock(until)}. "
+                   + status_line())
+        else:
+            notify("supervisor started; the bot stays stopped because Stop was pressed on the status page. "
+                   "Press Start there to run it. " + status_line())
     else:
         notify("started live under the supervisor. " + status_line())
     last_beat = datetime.datetime.now()
@@ -428,17 +455,31 @@ def _main() -> int:
         while True:
             beat()
             wait_or_control(20)
-            action = control.pending(ROOT)
+            action, minutes = control.pending_request(ROOT)
             if action:
                 control.clear(ROOT)
                 print(f"[supervisor] status page asked for: {action}")
-                if action == "start":
+                if action == "resume" and not (proc is None and control.is_play_pause(ROOT)):
+                    log_event("resume ignored: not in a playing pause (a plain Stop needs Start)")
+                    continue
+                if action in ("start", "resume"):
                     if proc is None:
-                        control.set_paused(ROOT, False)
-                        proc = subprocess.Popen([py, "-m", "ksbot", "--live"], cwd=ROOT, creationflags=NO_WINDOW)
+                        proc = start_bot(py, "Start pressed" if action == "start" else "resume pressed")
                         log_pos = LOG.stat().st_size if LOG.exists() else 0
-                        print(f"[supervisor] bot started (pid {proc.pid})")
-                        log_event(f"bot started pid {proc.pid} (Start pressed)")
+                        if action == "resume":
+                            notify("resumed: the playing pause was ended from the status page. " + status_line())
+                    continue
+                if action == "play":
+                    if proc is None and not control.is_play_pause(ROOT):
+                        log_event("play ignored: the bot is stopped with Stop (needs Start first)")
+                        continue
+                    resume_at = control.set_play_pause(ROOT, _now(), minutes)  # first, like Stop: dying mid-stop keeps it
+                    log_event(f"playing pause until {_clock(resume_at)} ({minutes} min)")
+                    if proc is not None:
+                        stop_bot(proc)
+                        proc = None
+                    notify(f"paused while you play: the bot is stopped and starts again at {_clock(resume_at)} "
+                           f"(in {minutes} min). The supervisor and page are still running.")
                     continue
                 if action == "stop":
                     control.set_paused(ROOT, True)  # first: dying mid-stop must not undo the User's Stop
@@ -455,6 +496,11 @@ def _main() -> int:
                 code = end("restart requested; a fresh supervisor is being launched", 0)  # before it starts
                 relaunch_supervisor()
                 return code
+            if proc is None and control.resume_due(ROOT, _now()):  # a playing pause has run out
+                proc = start_bot(py, "playing pause over")
+                log_pos = LOG.stat().st_size if LOG.exists() else 0
+                notify("resumed: your playing pause is over, the bot is running again. " + status_line())
+                continue
             if proc is None:  # stopped on request: keep the page up, nothing else to do
                 if (status_proc is None or status_proc.poll() is not None) and \
                         datetime.datetime.now() - last_status_try >= STATUS_RESTART_COOLDOWN:

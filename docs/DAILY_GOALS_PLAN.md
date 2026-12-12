@@ -100,7 +100,7 @@ world-map work starts.
 | Gem or price button | Existing gem guard; recipes list only free labels |
 | Reward needs a choice | Bot stops and alerts; the User chooses |
 | Bag items consumed | Off unless policy says so |
-| Account in use by the User | Disconnect is waited out; see dependency D8 for a proper "I'm playing" pause |
+| Account in use by the User | Disconnect is waited out; the status page's "I'm playing" pause (D8) stops the bot for up to 4 hours |
 | Troop loss on marches | Level cap, troop-count cap, no player targets, observe-only first |
 | New collector wrong on the real game | Off by default; first live run watched; one PR per collector |
 | Rotating events break a recipe | Recipes tolerate "nothing to claim"; unknown screen is a skip plus a screenshot, not a retry loop |
@@ -133,9 +133,10 @@ See the table in the conversation / PR description: D1 to D10.
   it donate to alliance tech (and how much, with a floor)? Default is no to both.
 
 ### Account facts
-- **D8** How you want the bot to behave when you play: today it notices the "logged in on another device"
-  disconnect and waits 5 minutes. A better option is an "I'm playing" pause on the status page; say if you
-  want it.
+- **D8** Built: an "I'm playing" pause. The status page has an "I'm playing" button with a minutes field
+  (default 60, most 240) next to Stop; `play 90` in `CONTROL` does the same. The bot stops (no taps), the page
+  shows when it resumes and a "Resume now" button, and it starts again by itself at that time. It ships
+  available but only acts when pressed. The disconnect wait (5 minutes) is unchanged for when you forget.
 - **D9** VIP level, number of march slots, which heroes and troops should be used for marches, and whether
   the game's own auto-gather or auto-hunt features are unlocked on the account.
 

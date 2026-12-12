@@ -148,6 +148,7 @@ def process_report(procs: list[dict], root: Path, now: datetime) -> dict:
         "problems": problems,
         "bot_started": started,
         "paused": control.is_paused(root),
+        "playing_until": control.playing_until(root, now.timestamp()),  # epoch s while "I'm playing" is on
         "pending": control.pending(root),
     }
 
@@ -446,7 +447,7 @@ def health_report(config: Config, state: State, procs: dict, log: dict, now: dat
         flags.append({"sev": sev, "text": text})
 
     root = config.root
-    if procs.get("paused"):
+    if procs.get("paused") and not procs.get("playing_until"):  # a playing pause is announced by the banner
         add("amber", "the bot is stopped (you stopped it from the status page): press Start to run it")
     if (root / "STOP").exists() and not _stop_is_from_page(root):
         add("red", "the STOP file exists: the bot will stop / not start")

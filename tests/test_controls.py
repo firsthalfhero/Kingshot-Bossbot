@@ -302,3 +302,214 @@ def test_a_leftover_bot_that_will_not_stop_is_reported(tmp_path, monkeypatch):
     sup.stop_orphan_bot()
     orphan.release()
     assert len(sent) == 1 and not (tmp_path / "STOP").exists()
+
+
+# ------------------------------------------------------------------ "I'm playing" (timed pause)
+T0 = 1_800_000_000.0  # a fake clock, epoch seconds
+
+
+@pytest.mark.parametrize("value, minutes", [(0, 1), (-5, 1), (1, 1), (90, 90), ("90", 90), (240, 240), (241, 240),
+                                            (99999, 240), ("abc", 60), ("", 60), (None, 60), ("1e3", 60)])
+def test_minutes_are_clamped_and_garbage_gets_the_default(value, minutes):
+    assert control.clamp_minutes(value) == minutes
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("stop", ("stop", None)), ("START\n", ("start", None)), ("restart", ("restart", None)),
+    ("resume", ("resume", None)), ("play", ("play", 60)), ("play 90", ("play", 90)),
+    ("play 0", ("play", 1)), ("play 99999", ("play", 240)), ("play abc", ("play", 60)),
+    ("stop now", (None, None)), ("rm -rf", (None, None)), ("", (None, None)), ("playing", (None, None))])
+def test_parse_request(text, expected):
+    assert control.parse_request(text) == expected
+
+
+def test_request_writes_play_with_clamped_minutes(tmp_path):
+    control.request(tmp_path, "play")
+    assert control.pending_request(tmp_path) == ("play", 60)
+    control.request(tmp_path, "play", 100000)
+    assert control.pending_request(tmp_path) == ("play", control.MAX_PLAY_MINUTES)
+    assert control.pending(tmp_path) == "play"
+    control.request(tmp_path, "stop", 5)  # minutes only mean something for play
+    assert control.pending_request(tmp_path) == ("stop", None)
+    (tmp_path / control.CONTROL_FILE).write_bytes(b"play \xff\xfe")  # undecodable: still safe
+    assert control.pending_request(tmp_path) == ("play", 60)
+
+
+def test_playing_pause_expires_exactly_at_the_resume_time(tmp_path):
+    resume = control.set_play_pause(tmp_path, T0, 30)
+    assert resume == T0 + 1800 and control.is_paused(tmp_path) and control.is_play_pause(tmp_path)
+    text = control.paused_text(tmp_path)
+    assert not control.play_pause_expired(text, T0)
+    assert not control.play_pause_expired(text, resume - 1)
+    assert control.play_pause_expired(text, resume)
+    assert control.play_pause_expired(text, resume + 1)
+    assert control.playing_until(tmp_path, resume - 1) == resume
+    assert control.playing_until(tmp_path, resume) is None
+    assert control.resume_due(tmp_path, resume) and not control.resume_due(tmp_path, resume - 1)
+
+
+def test_the_longest_pause_is_allowed_but_a_resume_time_further_out_is_treated_as_expired(tmp_path):
+    resume = control.set_play_pause(tmp_path, T0, 10_000)  # clamped
+    assert resume == T0 + control.MAX_PLAY_MINUTES * 60
+    assert not control.resume_due(tmp_path, T0)
+    assert control.resume_due(tmp_path, T0 - 3600)  # the clock went back: resume is now too far away
+    assert control.playing_until(tmp_path, T0 - 3600) is None
+
+
+@pytest.mark.parametrize("content", ["playing pause\n", "playing pause\nresume_at_epoch=\n",
+                                     "playing pause\nresume_at_epoch=soon\n", "playing pause\nresume_at_epoch=-5\n"])
+def test_an_unreadable_playing_pause_counts_as_expired(tmp_path, content):
+    (tmp_path / control.PAUSED_FILE).write_text(content)
+    assert control.resume_due(tmp_path, T0)
+
+
+def test_a_plain_stop_never_expires(tmp_path):
+    assert not control.resume_due(tmp_path, T0)  # no PAUSED at all
+    control.set_paused(tmp_path, True)
+    assert not control.is_play_pause(tmp_path)
+    assert not control.resume_due(tmp_path, T0 * 10) and control.playing_until(tmp_path, T0) is None
+
+
+def play_loop(tmp_path, monkeypatch, steps):
+    """Like Loop, with a fake clock: each step is (request or None, seconds to advance before the turn)."""
+    loop = Loop(tmp_path, monkeypatch, [])
+    clock, steps, loop.snaps = [T0], list(steps), []
+
+    def turn(seconds):
+        if not steps:
+            raise KeyboardInterrupt
+        request, advance = steps.pop(0)
+        clock[0] += advance
+        loop.snaps.append((loop.bots, control.is_paused(tmp_path)))  # state the turn begins in (after startup)
+        if request:
+            control.request(tmp_path, *request.split())
+
+    monkeypatch.setattr(sup, "wait_or_control", turn)
+    monkeypatch.setattr(sup, "_now", lambda: clock[0])
+    return loop
+
+
+def test_play_stops_the_bot_and_it_starts_again_at_the_time(tmp_path, monkeypatch):
+    loop = play_loop(tmp_path, monkeypatch, [("play 90", 0), (None, 89 * 60), (None, 60), (None, 5)])
+    assert sup.main() == 130
+    assert loop.snaps == [(1, False), (1, True), (1, True), (2, False)]  # still stopped a minute before, started at 90
+    assert any("while you play" in m for m in loop.sent) and any("resumed" in m for m in loop.sent)
+    assert not (tmp_path / "STOP").exists()
+
+
+def test_play_with_no_minutes_is_an_hour(tmp_path, monkeypatch):
+    loop = play_loop(tmp_path, monkeypatch, [("play", 0), (None, 59 * 60), (None, 60)])
+    sup.main()
+    assert loop.snaps[-2:] == [(1, True), (1, True)] and loop.bots == 2 and not control.is_paused(tmp_path)
+
+
+@pytest.mark.parametrize("ending", ["resume", "start"])
+def test_resume_and_start_end_a_playing_pause_early(tmp_path, monkeypatch, ending):
+    loop = play_loop(tmp_path, monkeypatch, [("play 90", 0), (ending, 60), (None, 0)])
+    sup.main()
+    assert loop.bots == 2 and not control.is_paused(tmp_path)
+
+
+def test_stop_during_a_playing_pause_makes_it_an_indefinite_stop(tmp_path, monkeypatch):
+    loop = play_loop(tmp_path, monkeypatch, [("play 10", 0), ("stop", 60), (None, 3600), (None, 3600)])
+    sup.main()
+    assert loop.bots == 1 and control.is_paused(tmp_path) and not control.is_play_pause(tmp_path)
+
+
+def test_resume_and_play_do_nothing_on_a_plain_stop(tmp_path, monkeypatch):
+    loop = play_loop(tmp_path, monkeypatch, [("stop", 0), ("resume", 1), ("play 5", 1), (None, 7200), (None, 0)])
+    sup.main()
+    assert loop.bots == 1 and control.is_paused(tmp_path) and not control.is_play_pause(tmp_path)
+
+
+def test_resume_while_the_bot_runs_does_nothing(tmp_path, monkeypatch):
+    loop = play_loop(tmp_path, monkeypatch, [("resume", 0), (None, 0)])
+    sup.main()
+    assert loop.bots == 1 and not control.is_paused(tmp_path)
+
+
+def test_play_again_during_a_playing_pause_moves_the_resume_time(tmp_path, monkeypatch):
+    loop = play_loop(tmp_path, monkeypatch, [("play 10", 0), ("play 100", 60), (None, 20 * 60), (None, 0)])
+    sup.main()
+    assert loop.bots == 1 and control.playing_until(tmp_path, T0 + 21 * 60) == T0 + 60 + 6000
+
+
+def test_restart_ends_a_playing_pause(tmp_path, monkeypatch):
+    loop = play_loop(tmp_path, monkeypatch, [("play 90", 0), ("restart", 60)])
+    assert sup.main() == 0
+    assert not control.is_paused(tmp_path) and loop.launched[-1].endswith("supervisor.py")
+
+
+def test_a_supervisor_starting_after_the_pause_ended_runs_the_bot(tmp_path, monkeypatch):
+    control.set_play_pause(tmp_path, T0 - 11 * 60, 10)
+    loop = play_loop(tmp_path, monkeypatch, [(None, 0)])
+    sup.main()
+    assert loop.bots == 1 and not control.is_paused(tmp_path) and "started live" in loop.sent[0]
+
+
+def test_a_supervisor_starting_inside_the_pause_waits_and_resumes_by_itself(tmp_path, monkeypatch):
+    control.set_play_pause(tmp_path, T0 - 5 * 60, 10)  # five minutes left
+    loop = play_loop(tmp_path, monkeypatch, [(None, 0), (None, 4 * 60), (None, 2 * 60), (None, 0)])
+    sup.main()
+    assert loop.snaps == [(0, True), (0, True), (0, True), (1, False)]  # the bot starts in the 3rd turn
+    assert "starts again at" in loop.sent[0] and not (tmp_path / "STOP").exists()
+
+
+def test_a_garbage_playing_pause_at_supervisor_start_does_not_keep_the_bot_down(tmp_path, monkeypatch):
+    (tmp_path / control.PAUSED_FILE).write_text("playing pause\nresume_at_epoch=9" + "9" * 20 + "\n")
+    loop = play_loop(tmp_path, monkeypatch, [(None, 0)])
+    sup.main()
+    assert loop.bots == 1 and not control.is_paused(tmp_path)
+
+
+def test_post_accepts_play_with_minutes_and_resume(web):
+    url, root = web
+    assert post(url, action="play", minutes="90") == 303
+    assert control.pending_request(root) == ("play", 90)
+    assert post(url, action="play", minutes="99999") == 303 and control.pending_request(root) == ("play", 240)
+    assert post(url, action="play", minutes="abc") == 303 and control.pending_request(root) == ("play", 60)
+    assert post(url, action="play") == 303 and control.pending_request(root) == ("play", 60)
+    assert post(url, action="resume") == 303 and control.pending_request(root) == ("resume", None)
+
+
+def test_post_still_rejects_other_actions_and_caps_the_body(web):
+    url, root = web
+    control.clear(root)
+    assert post(url, action="pause", minutes="5") == 400 and post(url, action="play now") == 400
+    assert control.pending(root) is None
+    assert post(url, action="play", minutes="5", pad="x" * 5000) == 303  # only the first 200 bytes are read
+    assert control.pending_request(root) == ("play", 5)
+
+
+def _procs(**kw):
+    return {"roles": {"supervisor": [], "bot": [], "status page": []}, "problems": [], "paused": False,
+            "playing_until": None, "pending": None, "bot_started": None, **kw}
+
+
+def test_page_offers_im_playing_next_to_stop_while_running():
+    import ksbot.status.render as R
+    html = R._controls({"now": NOW, "processes": _procs()})
+    assert 'value="stop"' in html and 'value="play"' in html and 'name="minutes"' in html
+    assert 'value="60"' in html and 'max="240"' in html and 'value="resume"' not in html
+
+
+def test_page_shows_the_countdown_and_resume_now_during_a_playing_pause():
+    import ksbot.status.render as R
+    d = {"now": NOW, "processes": _procs(paused=True, playing_until=NOW.timestamp() + 30 * 60)}
+    html = R._controls(d)
+    assert 'value="resume"' in html and 'value="stop"' not in html and 'value="play"' not in html
+    assert 'value="restart"' in html
+    assert "Paused while you play: resumes at 08:30 (in 30 min)" in R._ctl_state(d)
+    d["processes"]["playing_until"] = NOW.timestamp() + 20  # seconds left count as a minute
+    assert "(in 1 min)" in R._ctl_state(d)
+
+
+def test_a_playing_pause_is_not_a_fault_or_a_flag(tmp_path):
+    control.set_play_pause(tmp_path, NOW.timestamp(), 60)
+    procs = [{"pid": 1, "ppid": 0, "role": "supervisor", "started": NOW, "cmd": ""}]
+    rep = C.process_report(procs, tmp_path, NOW)
+    assert rep["paused"] and rep["playing_until"] == NOW.timestamp() + 3600 // 1
+    assert "the bot process is not running" not in rep["problems"]
+    h = C.health_report(config_from_dict({}, root=tmp_path), State(), rep,
+                        {"events": [], "last": NOW, "mode": "LIVE"}, NOW)
+    assert not h["flags"]
