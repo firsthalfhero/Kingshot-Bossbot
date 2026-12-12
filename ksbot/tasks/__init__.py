@@ -21,6 +21,9 @@ _TASKS = (
     ("rewards_intel", "ksbot.tasks.rewards_intel", "RewardsIntelTask"),
     ("rewards_storehouse", "ksbot.tasks.rewards_storehouse", "RewardsStorehouseTask"),
     ("alliance_help", "ksbot.tasks.alliance_help", "AllianceHelpTask"),
+    ("intel_survey", "ksbot.tasks.intel_survey", "IntelSurveyTask"),
+    ("intel_pin_look", "ksbot.tasks.intel_survey", "IntelPinLookTask"),
+    ("intel_deploy", "ksbot.tasks.intel_deploy", "IntelDeployTask"),
 )
 
 

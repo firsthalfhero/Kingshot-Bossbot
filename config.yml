@@ -80,6 +80,14 @@ tasks:
   # alliance_help (the User, 2026-12-12): taps Help All on the Alliance Help screen. OFF: it has never
   # run on the real game, so it stays off until the User approves switching it on.
   alliance_help: {enabled: false, interval_hours: 3, max_claims_per_day: 6}
+  # Intel Mission (PR intel-missions-survey): all OFF, none has run on the real game. intel_survey only reads the
+  # screen (pins, counters, timer) and saves shots. intel_pin_look taps ONE pin to photograph its info screen,
+  # then BACK (needs the PROPOSED allowlist entry intel_pin, awaiting the User). intel_deploy is the deploy flow:
+  # besides enabled it needs intel_deploy_enabled AND the code constant INTEL_DEPLOY_ENABLED, both false.
+  intel_survey: {enabled: false, interval_hours: 24}
+  intel_pin_look: {enabled: false, interval_hours: 24}
+  intel_deploy: {enabled: false, interval_hours: 1, intel_deploy_enabled: false, stamina_floor: 50, stamina_cost: 10,
+                 max_deploys_per_day: 3, march_unknown_wait_minutes: 30}
 
 reconnect:                         # "account logged in on another device" screen
   wait_minutes: 5                  # first sight: screenshot + ALERT, no tap; tap Reconnect after this

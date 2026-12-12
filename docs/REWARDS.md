@@ -72,6 +72,24 @@ The navigation targets `panel_daily_tab`, `quest_scroll`, `quest_tab_growth`, `q
 - (historical) All reward tasks stay `enabled: false` (and `recruit_free: false`) in `config.yml` until the User has
   watched a first run and approves switching them on.
 
+## Intel Mission survey and deploy (PR intel-missions-survey, all OFF)
+
+- `intel_survey`: read-only. Same route as `rewards_intel` (World button, grey compass), saves a shot and logs
+  the pins by colour (blue / purple, partly covered, finished tick), the top-right counter, "Refreshes In" and
+  the "a/b" progress. It cannot tap a pin or a button. Reading is validated on the one real capture only; what
+  a pin means and what the top-right counter is are NOT read (see `docs/CAPTURES_NEEDED_INTEL.md`).
+- `intel_pin_look`: the same, then taps ONE clear unfinished pin to photograph the mission info screen, and
+  leaves with BACK; it never taps anything on that screen. Needs the PROPOSED nav entry `intel_pin`
+  (`ksbot/safety.py`), which waits for the User's approval.
+- `intel_deploy` (`ksbot/intel_deploy.py`): the deploy state machine, written against a fake device and
+  synthetic text frames. The User's rules: deploy only when the mission info text reads exactly "you are quite
+  likely to prevail"; never crossed-swords, player or city pins (an unknown pin kind is never opened); the game
+  picks the troops; one march at a time (the return time is kept in `state.reward_due`); a stamina floor.
+  The deploy tap is behind two hard locks that `enabled` does not touch: the code constant
+  `INTEL_DEPLOY_ENABLED` (False) and `tasks.intel_deploy.intel_deploy_enabled` (false). The Deploy and March
+  buttons are not allowlisted, and the only reader shipped cannot recognise their screens, so it cannot reach
+  them even if both locks were opened.
+
 ## Unverified
 
 Nothing here has run on the real game. Unverified: every claim tap, the Rewards popup dismissal by

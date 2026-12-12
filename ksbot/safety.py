@@ -54,6 +54,10 @@ NAV_TARGETS = frozenset({
     # User, 2026-12-12 (quote above): the "Help" tile of the Alliance screen's menu grid, only for
     # alliance_help. Opens the Alliance Help screen; nothing is claimed or spent by tapping it.
     "alliance_help_tile",
+    # PROPOSED, needs the User's approval: a pin (marker head) on the Intel Mission screen. Tapping it
+    # only opens that mission's info screen. Only intel_pin_look (one look, then BACK) and the disabled
+    # intel_deploy flow build it; the survey whitelists of every other task refuse the name.
+    "intel_pin",
 })
 
 # Matched case-insensitively against every token. Leading \b on short words avoids
