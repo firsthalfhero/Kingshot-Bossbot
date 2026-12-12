@@ -335,6 +335,32 @@ class AllianceHelpConfig(RewardCollectorConfig):
 
 
 @dataclass
+class IntelSurveyConfig(RewardCollectorConfig):
+    """intel_survey / intel_pin_look: read-only looks at the Intel Mission screen. Ship OFF (never run)."""
+    max_claims_per_day: int = 0  # never claims: unused
+
+
+@dataclass
+class IntelDeployConfig(IntelSurveyConfig):
+    """intel_deploy: the one-march-at-a-time deploy flow. Ships OFF and, on top of `enabled`, behind the hard
+    flag `intel_deploy_enabled` AND the code constant ksbot.intel_deploy.INTEL_DEPLOY_ENABLED (False): the
+    deploy tap is unreachable unless both are switched on by a reviewed change (the User decides)."""
+    interval_hours: int = 1       # the flow sets its own wake-up (a march's return); this is the fallback
+    intel_deploy_enabled: bool = False
+    stamina_floor: int = 50        # never deploy when the counter minus stamina_cost would fall below this
+    stamina_cost: int = 10         # assumed cost of one mission (not visible on any capture yet)
+    max_deploys_per_day: int = 3
+    march_unknown_wait_minutes: int = 30  # re-check spacing while a march's return time is not known
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.stamina_floor < 0 or self.stamina_cost < 0 or self.max_deploys_per_day < 0:
+            raise ConfigError("tasks.intel_deploy: stamina_floor, stamina_cost, max_deploys_per_day must be >= 0")
+        if self.march_unknown_wait_minutes < 1:
+            raise ConfigError("tasks.intel_deploy.march_unknown_wait_minutes must be >= 1")
+
+
+@dataclass
 class TasksConfig:
     construction: ConstructionConfig = field(default_factory=ConstructionConfig)
     troop_training: TroopTrainingConfig = field(default_factory=TroopTrainingConfig)
@@ -347,6 +373,9 @@ class TasksConfig:
     rewards_intel: RewardCollectorConfig = field(default_factory=RewardCollectorConfig)
     rewards_storehouse: RewardCollectorConfig = field(default_factory=RewardCollectorConfig)
     alliance_help: AllianceHelpConfig = field(default_factory=AllianceHelpConfig)
+    intel_survey: IntelSurveyConfig = field(default_factory=IntelSurveyConfig)
+    intel_pin_look: IntelSurveyConfig = field(default_factory=IntelSurveyConfig)
+    intel_deploy: IntelDeployConfig = field(default_factory=IntelDeployConfig)
 
 
 @dataclass
@@ -465,6 +494,10 @@ def config_from_dict(raw: Any, root: Path | None = None) -> Config:
                for name in ("rewards_intel", "rewards_storehouse")},
             alliance_help=_section(AllianceHelpConfig, tasks_raw.get("alliance_help"),
                                    "tasks.alliance_help"),
+            intel_survey=_section(IntelSurveyConfig, tasks_raw.get("intel_survey"), "tasks.intel_survey"),
+            intel_pin_look=_section(IntelSurveyConfig, tasks_raw.get("intel_pin_look"),
+                                    "tasks.intel_pin_look"),
+            intel_deploy=_section(IntelDeployConfig, tasks_raw.get("intel_deploy"), "tasks.intel_deploy"),
         ),
         reconnect=_section(ReconnectConfig, raw.get("reconnect"), "reconnect"),
         paths=_section(PathsConfig, raw.get("paths"), "paths"),

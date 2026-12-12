@@ -25,13 +25,14 @@ def _names() -> set[str]:
     import test_furniture as fu
     import test_hand_dismiss as hd
     import test_integration_training as it
+    import test_intel_pins as ip
     import test_observe as ob
     import test_tech_screens as ts
     import test_training_screens as tr
 
     names: set[str] = set()
     for table in (tr.PREVIOUS_IDENTIFY, tr.NATIVE, hd.WITH_HAND, hd.HAND_NOT_DETECTED, hd.HANDLED, ts.NATIVE,
-                  ts.ALL_OTHER_IMAGES, ah.NATIVE, hd.NO_HAND, bc.BUBBLES, fu.HOUSES, ob.FRAMES, it.HAPPY):
+                  ts.ALL_OTHER_IMAGES, ah.NATIVE, ip.NATIVE, hd.NO_HAND, bc.BUBBLES, fu.HOUSES, ob.FRAMES, it.HAPPY):
         for item in table:
             names.add(Path(str(item)).stem)
     return names
