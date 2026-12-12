@@ -292,12 +292,15 @@ class CityCameraSurveyConfig:
     enabled: bool = False  # never run on the real game yet: off until the User approves
     interval_hours: int = 24
     max_drags: int = 28  # every drag of the run (to the corner, the sweep and the way back); the gate's cap is 30
+    debug_frames: int = 40  # the before/after frames of the first N drags are kept in logs/shots
 
     def __post_init__(self) -> None:
         if self.interval_hours < 1:
             raise ConfigError("tasks.city_camera_survey.interval_hours must be >= 1")
         if not 1 <= self.max_drags <= 30:
             raise ConfigError("tasks.city_camera_survey.max_drags must be between 1 and 30")
+        if not 0 <= self.debug_frames <= 200:
+            raise ConfigError("tasks.city_camera_survey.debug_frames must be between 0 and 200")
 
 
 @dataclass

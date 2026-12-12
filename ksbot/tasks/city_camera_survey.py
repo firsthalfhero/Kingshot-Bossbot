@@ -1,7 +1,7 @@
 """Look-first survey of the city camera (docs/CITY_CAMERA.md): drags only, NEVER a tap.
 
 Goes to the top-left corner of the town (the map clamps there, so the position is known), then sweeps
-the town in a serpentine of fixed drags, saving a native screenshot at every stop together with the
+the town in a serpentine of small drags, saving a native screenshot at every stop together with the
 measured camera offset from the corner, and finally drags back to where it started. The shots and a
 JSON log (logs/shots/camera-<stamp>.json) are what tools/city_offsets.py turns into private target
 offsets. Ships DISABLED; it is not wired into any other task.
@@ -13,8 +13,11 @@ limit, swipe cap, tap budget, STOP):
   every hold and every swipe;
 - the drag count is capped (`max_drags`, at most the gate's per-cycle swipe cap) and drags are reserved
   for the way back;
-- any failure (view never at rest, camera lost, not on the plain city) stops the drags: the result is
-  "skipped" and it waits the full interval, never a red failure.
+- any failure (view never at rest, camera lost, a drag that overshoots, not on the plain city) stops the
+  drags and the camera is brought back to the start view (`CityCamera.recover`, drags only, using the drags
+  the run kept back for it). If that worked the result is "skipped" with the reason; if the camera could not
+  be brought back the result is "failed" ("camera lost ...": red on the status page, ERROR in the log). Either
+  way it waits the full interval.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ from pathlib import Path
 import cv2
 
 from ksbot import navigation
-from ksbot.city_camera import EDGE_FRACTION, CityCamera, DragCapReached, write_json
+from ksbot.city_camera import EDGE_FRACTION, RECOVERY_EXTRA, CityCamera, DragCapReached, write_json
 from ksbot.device import TapOutcome
 from ksbot.model import Target
 from ksbot.navigation import DryRunStop, GaveUp, NavigationError
@@ -36,8 +39,9 @@ from ksbot.tasks.reward_survey import LEAVE_NAV
 
 log = logging.getLogger("ksbot.city_camera_survey")
 
-STEP_X = 300  # sweep drag along a row (the screen is 720 wide: 420 px overlap with the previous stop)
-STEP_Y = 340  # drag to the next row (about 900 px of town is visible between the bars)
+STEP_X = 300  # camera move along a row (the screen is 720 wide: 420 px overlap with the previous stop)
+STEP_Y = 340  # camera move to the next row (about 900 px of town is visible between the bars)
+# (a move is made of as many DRAG_PX drags as it takes, each measured)
 MAX_ROWS = 12
 MAX_COLS = 12
 SWIPE_RESERVE = 1  # keep this many of the gate's per-cycle swipes for other tasks
@@ -104,11 +108,12 @@ class CityCameraSurveyTask:
         stamp = ctx.now().strftime("%Y%m%d-%H%M%S")
         report: dict = {"stamp": stamp, "steps": []}
         retry_soon = False
+        cam: CityCamera | None = None
         try:
             try:
                 navigation.ensure_home(cctx)
                 cap = self._cap(ctx)
-                cam = CityCamera(cctx, max_drags=cap, stamp=stamp)
+                cam = CityCamera(cctx, max_drags=cap, stamp=stamp, debug_frames=self._cfg.debug_frames)
                 note = self._survey(cctx, cam, stamp, report)
                 status = "ok"
             except DryRunStop:
@@ -121,11 +126,16 @@ class CityCameraSurveyTask:
                 note, status = f"stopped ({type(e).__name__}: {e})", "skipped"
                 report["stopped"] = note
             finally:
-                self._write_report(ctx, stamp, report)
-                self._home(cctx)
+                self._home(cctx)  # close whatever opened; the camera can only be recovered on the plain city
+            if cam is not None:
+                note, status = self._recover(cam, report, note, status)
         except DryRunStop as e:
             ctx.log.info("city camera survey dry-run: %s", e)
             return TaskResult("dry_run_stopped", None, str(e)[:300])
+        finally:
+            if cam is not None:
+                report["drags"] = cam.events
+            self._write_report(ctx, stamp, report)
         now = ctx.now()
         if ctx.live:  # a dry run must never make a later live run think the survey is done
             ctx.state.city_camera_survey_last = (
@@ -134,6 +144,19 @@ class CityCameraSurveyTask:
         return TaskResult(status, self.next_due(ctx.state, now), note[:300])
 
     # ------------------------------------------------------------ helpers
+    @staticmethod
+    def _recover(cam: CityCamera, report: dict, note: str, status: str) -> tuple[str, str]:
+        """Bring the camera back to the start view if it is not there. Unrecovered = 'failed' (camera lost)."""
+        if not cam.displaced():
+            return note, status
+        rec = cam.recover()
+        report["recovery"] = dataclasses.asdict(rec)
+        if not rec.recovered:
+            log.error("city camera survey: CAMERA LOST, could not bring the view back: %s", rec.message)
+            return f"camera lost: {rec.message} (survey: {note})", "failed"
+        log.warning("city camera survey: camera recovered: %s (%d drags)", rec.message, rec.drags)
+        return f"{note}; camera recovered ({rec.message}, {rec.drags} drags)", status
+
     def _cap(self, ctx: Context) -> int:
         """The run's drag cap: the config value, but never the last swipes of the gate's per-cycle cap."""
         cap = self._cfg.max_drags
@@ -186,29 +209,30 @@ class CityCameraSurveyTask:
         report["stopped"] = why
         # back to the start view in one move from here (not via the corner again: it costs drags and the
         # camera position is tracked); a failure here only leaves the camera elsewhere, which is harmless
-        ret = cam.move_by(cam.home[0] - cam.pos[0], cam.home[1] - cam.pos[1])
+        ret = cam.move_by(-cam.net[0], -cam.net[1])
         report["return"] = {"reached": ret.reached, "drags": ret.drags,
                             "left_at": [round(v) for v in cam.pos]}
         return (f"ok ({len(report['steps']) - 2} sweep stops, {cam.drags} drags; sweep ended: {why}; "
                 f"back at the start view: {ret.reached})")
 
-    def _reserve(self, cam: CityCamera, after: tuple[float, float]) -> int:
-        """Drags needed to get from `after` back to the start view."""
-        return cam.drags_needed(cam.home[0] - after[0], cam.home[1] - after[1])
-
-    def _step(self, ctx: Context, cam: CityCamera, stamp: str, report: dict, cmd: tuple[int, int],
+    def _step(self, ctx: Context, cam: CityCamera, stamp: str, report: dict, delta: tuple[int, int],
               label: str) -> bool | str:
-        """One sweep drag. False = the cap leaves no room for it plus the way back; 'edge' = the view
-        did not move (the town ends here); True = moved and a shot was saved."""
-        predicted = (cam.pos[0] + cmd[0] * cam.gain[0], cam.pos[1] + cmd[1] * cam.gain[1])
-        if cam.drags + 1 + self._reserve(cam, predicted) > (cam.max_drags if cam.max_drags is not None else 10 ** 6):
+        """One sweep move of the camera by `delta`. False = the cap leaves no room for it plus the way back;
+        'edge' = the view did not move (the town ends here); True = moved and a shot was saved."""
+        if cam.max_drags is not None:
+            net_after = (cam.net[0] + delta[0], cam.net[1] + delta[1])
+            need = cam.drags_needed(*delta) + cam.drags_needed(*net_after) + RECOVERY_EXTRA
+            if cam.drags + need > cam.max_drags:
+                return False
+        try:
+            res = cam.move_by(delta[0], delta[1])
+        except DragCapReached:
             return False
-        moved, conf = cam.drag(cmd[0], cmd[1], f"city camera survey: {label}")
-        along = 0 if cmd[0] else 1
-        if abs(moved[along]) < EDGE_FRACTION * abs(cmd[along]) * cam.gain[along]:
+        along = 0 if delta[0] else 1
+        if abs(res.moved[along]) < EDGE_FRACTION * abs(delta[along]):
             return "edge"
         self._shot(ctx, cam, stamp, report, label,
-                   commanded=list(cmd), measured=[round(moved[0]), round(moved[1])], confidence=round(conf, 2))
+                   commanded=list(delta), measured=[round(v) for v in res.moved], drags=res.drags)
         return True
 
     def _sweep(self, ctx: Context, cam: CityCamera, stamp: str, report: dict) -> str:
