@@ -286,6 +286,16 @@ TIGHT_GEM_NAV_TARGETS = frozenset({
 })
 
 
+# (nav target, Screen value) pairs whose gem/price check looks only INSIDE the matched button box
+# (margin 0, the tight check) instead of box + GEM_MARGIN. The grey compass on the world map sits
+# on a map where a neighbouring player's decorated city (balloons) shows behind it and trips the
+# margin check. The User (project owner), 2026-12-12, chose: "Narrow guard exception (my pick). For
+# the compass tap on the world map only, the gem check ignores the strip of map behind the button,
+# and the gem check stays everywhere else." Nothing else may be added without the User's say-so.
+# The compass bubble in the city (same nav name, Screen.HOME) keeps the full margin check.
+INSIDE_BOX_GEM_ON_SCREEN = frozenset({("intel_compass", "world_map")})
+
+
 # Targets where the gem/price detector only misfires, so it is skipped (the allowlist, deny rules,
 # STOP file, stale-frame and budget checks still apply):
 # - building_at_camera: a city-scene target; the detector only fires on blue roofs there. The parser
@@ -512,12 +522,30 @@ class TapGate:
         if (target.kind == "nav" and target.name in TIGHT_GEM_NAV_TARGETS
                 and self.tight_gem_check is not None):
             check = self.tight_gem_check
+        elif (target.kind == "nav" and self.tight_gem_check is not None
+                and self._inside_box_gem_applies(target, frame)):
+            check = self.tight_gem_check
         try:
             if check(frame.image, target.box):
                 return "gem icon/price near target"
         except Exception as exc:  # fail closed on any detector error
             return f"gem check failed: {exc!r}"
         return self.budget.can_spend()
+
+    def _inside_box_gem_applies(self, target: Target, frame) -> bool:
+        """True only for an INSIDE_BOX_GEM_ON_SCREEN pair whose screen the gate's own frame shows.
+        Any other target skips the lookup; an identify error or any other screen is False (the
+        full margin check stays)."""
+        names = {name for name, _ in INSIDE_BOX_GEM_ON_SCREEN}
+        if target.name not in names:
+            return False
+        from . import screens  # lazy: screens does not depend on the device layer
+
+        try:
+            screen = screens.identify(frame)
+        except Exception:  # fail closed: keep the full check
+            return False
+        return (target.name, screen.value) in INSIDE_BOX_GEM_ON_SCREEN
 
     def _refuse(self, label: str, refusal: str, box: Box | None, reason: str) -> TapOutcome:
         self.log.warning("REFUSED %s: %s (%s)", label, refusal, reason)

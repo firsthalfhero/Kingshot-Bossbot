@@ -41,6 +41,9 @@ survey fixture). `storehouse_bubble` needs a survey capture first: copy a survey
 bubble into `private/fixtures/`, then
 `python tools/cut_templates.py --cut storehouse_bubble <fixture-name> X Y W H`.
 
+Private fixture `world_map_compass_balloons_native.png` (a world-map frame where scenery behind the compass trips
+the 12 px gem margin) lives in `private/fixtures/`; `tests/test_compass_gem_guard.py` reads it and skips when absent.
+
 ## Allowlist: approved by the User (2026-12-09)
 
 `ksbot/safety.py` now holds these entries, each produced by one collector only:
