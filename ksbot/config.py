@@ -287,6 +287,20 @@ class RewardSurveyConfig:
 
 
 @dataclass
+class CityCameraSurveyConfig:
+    """Look-first survey of the city camera: drags to a corner, sweeps the town, screenshots; taps nothing."""
+    enabled: bool = False  # never run on the real game yet: off until the User approves
+    interval_hours: int = 24
+    max_drags: int = 28  # every drag of the run (to the corner, the sweep and the way back); the gate's cap is 30
+
+    def __post_init__(self) -> None:
+        if self.interval_hours < 1:
+            raise ConfigError("tasks.city_camera_survey.interval_hours must be >= 1")
+        if not 1 <= self.max_drags <= 30:
+            raise ConfigError("tasks.city_camera_survey.max_drags must be between 1 and 30")
+
+
+@dataclass
 class RewardCollectorConfig:
     """A reward collector (goal 3, Stage 2). All are off: none has run on the real game yet."""
     enabled: bool = False
@@ -320,6 +334,7 @@ class TasksConfig:
     tech_research: TechResearchConfig = field(default_factory=TechResearchConfig)
     auto_join: AutoJoinConfig = field(default_factory=AutoJoinConfig)
     reward_survey: RewardSurveyConfig = field(default_factory=RewardSurveyConfig)
+    city_camera_survey: CityCameraSurveyConfig = field(default_factory=CityCameraSurveyConfig)
     rewards_daily_panel: RewardsDailyPanelConfig = field(default_factory=RewardsDailyPanelConfig)
     rewards_quests: RewardsQuestsConfig = field(default_factory=RewardsQuestsConfig)
     rewards_intel: RewardCollectorConfig = field(default_factory=RewardCollectorConfig)
@@ -432,6 +447,8 @@ def config_from_dict(raw: Any, root: Path | None = None) -> Config:
             auto_join=_section(AutoJoinConfig, tasks_raw.get("auto_join"), "tasks.auto_join"),
             reward_survey=_section(RewardSurveyConfig, tasks_raw.get("reward_survey"),
                                    "tasks.reward_survey"),
+            city_camera_survey=_section(CityCameraSurveyConfig, tasks_raw.get("city_camera_survey"),
+                                        "tasks.city_camera_survey"),
             rewards_daily_panel=_section(RewardsDailyPanelConfig, tasks_raw.get("rewards_daily_panel"),
                                          "tasks.rewards_daily_panel"),
             rewards_quests=_section(RewardsQuestsConfig, tasks_raw.get("rewards_quests"),

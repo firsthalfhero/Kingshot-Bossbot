@@ -71,6 +71,7 @@ class State:
     tech_resume: str | None = None  # tree tab to start with: the last run ran out of budget there
     auto_join_expiry: datetime | None = None
     reward_survey_last: datetime | None = None  # last time the look-first reward survey ran
+    city_camera_survey_last: datetime | None = None  # last time the look-first city camera survey ran
     reward_due: dict[str, datetime] = field(default_factory=dict)  # reward collector -> next run
     tasks: dict[str, TaskRecord] = field(default_factory=dict)
     counters: dict[str, dict[str, int]] = field(default_factory=dict)  # "YYYY-MM-DD" -> name -> n
@@ -144,6 +145,7 @@ class State:
             "tech_resume": self.tech_resume,
             "auto_join_expiry": _iso(self.auto_join_expiry),
             "reward_survey_last": _iso(self.reward_survey_last),
+            "city_camera_survey_last": _iso(self.city_camera_survey_last),
             "reward_due": {k: _iso(v) for k, v in self.reward_due.items()},
             "tasks": {
                 n: {
@@ -187,6 +189,7 @@ class State:
         s.tech_resume = str(d["tech_resume"]) if d.get("tech_resume") else None
         s.auto_join_expiry = _dt(d.get("auto_join_expiry"))
         s.reward_survey_last = _dt(d.get("reward_survey_last"))
+        s.city_camera_survey_last = _dt(d.get("city_camera_survey_last"))
         s.reward_due = {str(k): _dt(v) for k, v in (d.get("reward_due") or {}).items() if v}
         for n, t in (d.get("tasks") or {}).items():
             s.tasks[n] = TaskRecord(

@@ -63,6 +63,10 @@ tasks:
     enabled: true                  # never a claim. ON 2026-12-10 for a watched first run (the User approved).
     interval_hours: 24             # run once, then not again for this long
     visit_recruit: false           # first run is navigation only: the recruit arrow taps open screens with no capture
+  city_camera_survey:              # look-first survey of the city camera (docs/CITY_CAMERA.md): drags to a corner and
+    enabled: false                 # sweeps the town, screenshots only, taps nothing. OFF until the User approves a first run.
+    interval_hours: 24
+    max_drags: 28                  # all drags of one run (gate cap is 30 per cycle)
   # Reward collectors (goal 3, Stage 2): ON 2026-12-11 (the User approved: "turn on the reward collection"),
   # though none has claimed on the real game yet. Their claim taps are allowlisted in TapGate (approved
   # 2026-12-09, docs/REWARDS.md). Intel waits quietly (no taps) until its private template is cut.
