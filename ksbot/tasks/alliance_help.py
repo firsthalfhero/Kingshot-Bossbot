@@ -55,6 +55,7 @@ class AllianceHelpTask(Collector):
             run.skip("help-unread", "Alliance Help screen not read; nothing tapped", frame)
         if info.state == "empty":
             run.note("no help requests")
+            run.observe("alliance_help", done=True, waiting=False, note="no help requests")
             return
         run.ctx.log.info("alliance_help: %d request rows", info.rows)
         run.claim(info.help_all, "help all alliance members")
@@ -63,5 +64,7 @@ class AllianceHelpTask(Collector):
         done = again is not None and (again.state == "empty" or again.rows < info.rows)
         if not done:
             run.verify_failed("help-all")
+        run.observe("alliance_help", claimed_add=1, done=done, waiting=False,
+                    note=f"Help All tapped ({info.rows} requests)")
         run.note(f"Help All tapped ({info.rows} requests)"
                  + ("" if done else " (not verified: list unchanged or screen unread)"))

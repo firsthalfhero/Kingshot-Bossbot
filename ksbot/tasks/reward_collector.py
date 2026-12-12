@@ -24,7 +24,7 @@ from pathlib import Path
 
 import cv2
 
-from ksbot import navigation, screens
+from ksbot import checklist, navigation, screens
 from ksbot.device import TapOutcome
 from ksbot.model import Frame, Target
 from ksbot.navigation import DryRunStop, GaveUp, NavigationError
@@ -120,6 +120,11 @@ class Run:
     def note(self, text: str) -> None:
         self.notes.append(text)
         self.ctx.log.info("%s: %s", self.task.name, text)
+
+    def observe(self, goal: str, **fields) -> None:
+        """Record what this run saw into the daily checklist (read-only; live runs only; never raises)."""
+        if self.ctx.live:
+            checklist.observe(self.ctx.state, goal, self.ctx.now(), **fields)
 
     def skip(self, what: str, note: str, frame: Frame | None = None) -> None:
         """Save a shot and end the run as skipped (an unrecognised or ambiguous screen)."""

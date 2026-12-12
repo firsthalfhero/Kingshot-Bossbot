@@ -26,10 +26,12 @@ class RewardsStorehouseTask(Collector):
         frame = run.ctx.device.screenshot()
         bubble = P.find_storehouse_bubble(frame)
         if bubble is None:
+            run.observe("storehouse", waiting=True, note="no chest bubble on screen")
             run.note("no storehouse bubble on screen; nothing to claim")
             return
         run.choose_one(frame)
         run.claim(bubble, "collect the storehouse chest")
         after = run.after_claim(lambda f: screens.identify(f) == Screen.HOME)
         done = after is not None and P.find_storehouse_bubble(after) is None
+        run.observe("storehouse", claimed_add=1, done=done, waiting=False, note="chest collected")
         run.note("storehouse chest collected" + ("" if done else " (not verified: bubble still there)"))

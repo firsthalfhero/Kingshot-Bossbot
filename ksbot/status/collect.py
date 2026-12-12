@@ -463,6 +463,11 @@ def health_report(config: Config, state: State, procs: dict, log: dict, now: dat
     return {"level": level, "flags": flags, "info": info}
 
 
+def checklist_report(state: State, now: datetime) -> dict:
+    """The daily checklist as the page shows it (a fresh UTC day shows everything unseen)."""
+    return state.checklist.view(now)
+
+
 # ------------------------------------------------------------------ everything
 def collect(config: Config, now: datetime | None = None, *, with_gh: bool = True) -> dict:
     now = now or datetime.now().astimezone()
@@ -477,6 +482,7 @@ def collect(config: Config, now: datetime | None = None, *, with_gh: bool = True
     data["log"] = log
     data["tasks"] = _safe(task_report, config, state, now)
     data["slots"] = _safe(slot_report, state, now)
+    data["checklist"] = _safe(checklist_report, state, now)
     data["policy"] = _safe(policy_report, config, state, now)
     data["recovery"] = _safe(recovery_report, config, state, now)
     bot_started = procs.get("bot_started") if isinstance(procs, dict) else None

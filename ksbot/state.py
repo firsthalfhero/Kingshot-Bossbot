@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
+from ksbot.checklist import Checklist
+
 log = logging.getLogger("ksbot.state")
 
 
@@ -91,6 +93,8 @@ class State:
     recovery: dict = field(default_factory=dict)
     # latency summary for the status page: {at, latencies (last 10, seconds), timeouts (last hour)}
     device_health: dict = field(default_factory=dict)
+    # ksbot.checklist: which daily goals are done today (schema-versioned; absent in old files)
+    checklist: Checklist = field(default_factory=Checklist)
 
     def note(self, key: str, what: str, detail: str, now: datetime) -> None:
         """Record what a slot is doing; `since` is kept while it is still the same thing."""
@@ -168,6 +172,7 @@ class State:
             "building_levels": self.building_levels,
             "recovery": self.recovery,
             "device_health": self.device_health,
+            "checklist": self.checklist.to_dict(),
         }
 
     @classmethod
@@ -214,6 +219,7 @@ class State:
         rec, health = d.get("recovery"), d.get("device_health")
         s.recovery = dict(rec) if isinstance(rec, dict) else {}
         s.device_health = dict(health) if isinstance(health, dict) else {}
+        s.checklist = Checklist.from_dict(d.get("checklist"))
         return s
 
     def save(self, path: Path) -> None:
