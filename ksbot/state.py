@@ -6,8 +6,11 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
+
+from .facts import Fact, facts_from_dict, facts_to_dict
+from .state_schema import SCHEMA_VERSION, migrate, read_version
 
 log = logging.getLogger("ksbot.state")
 
@@ -91,6 +94,11 @@ class State:
     recovery: dict = field(default_factory=dict)
     # latency summary for the status page: {at, latencies (last 10, seconds), timeouts (last hour)}
     device_health: dict = field(default_factory=dict)
+    # name -> Fact (value + source + read_at + confidence); see ksbot/facts.py, docs/STATE_SCHEMA.md
+    facts: dict[str, Fact] = field(default_factory=dict)
+    # top-level keys this bot does not know (written by a newer or parallel version), kept so a save loses nothing
+    extra: dict = field(default_factory=dict)
+    file_version: int = SCHEMA_VERSION  # schema_version of the loaded file (never written lower than SCHEMA_VERSION)
 
     def note(self, key: str, what: str, detail: str, now: datetime) -> None:
         """Record what a slot is doing; `since` is kept while it is still the same thing."""
@@ -118,6 +126,20 @@ class State:
         return {t for t, since in self.camp_wanted.items()
                 if (now - since).total_seconds() < max_age_hours * 3600}
 
+    # -- facts with provenance ----------------------------------------
+    def record_fact(self, name: str, value: object, source: str, now: datetime, confidence: float = 1.0) -> Fact:
+        f = Fact(value, source, now, min(1.0, max(0.0, confidence)))
+        self.facts[name] = f
+        return f
+
+    def fact(self, name: str) -> Fact | None:
+        return self.facts.get(name)
+
+    def fresh_fact(self, name: str, now: datetime, max_age: timedelta) -> Fact | None:
+        """The fact, or None when it is missing or older than max_age."""
+        f = self.facts.get(name)
+        return f if f is not None and not f.is_stale(now, max_age) else None
+
     def prune_counters(self, today: date, keep_days: int = 7) -> None:
         for key in list(self.counters):
             try:
@@ -129,6 +151,9 @@ class State:
     # -- serialisation -------------------------------------------------
     def to_dict(self) -> dict:
         return {
+            **self.extra,  # unknown keys first, so every key this bot knows wins
+            "schema_version": max(SCHEMA_VERSION, self.file_version),
+            "facts": facts_to_dict(self.facts),
             "queue_end": {k: _iso(v) for k, v in self.queue_end.items()},
             "queue_idle_expiry": _iso(self.queue_idle_expiry),
             "queue_idle": list(self.queue_idle),
@@ -173,6 +198,11 @@ class State:
     @classmethod
     def from_dict(cls, d: dict) -> "State":
         s = cls()
+        s.file_version = read_version(d)
+        d = migrate(d)
+        known = set(cls().to_dict())
+        s.extra = {k: v for k, v in d.items() if k not in known}
+        s.facts = facts_from_dict(d.get("facts"))
         s.queue_end = {str(k): _dt(v) for k, v in (d.get("queue_end") or {}).items() if v}
         s.queue_idle_expiry = _dt(d.get("queue_idle_expiry"))
         s.queue_idle = [str(k) for k in (d.get("queue_idle") or [])]
