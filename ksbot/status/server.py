@@ -1,5 +1,6 @@
 """A tiny HTTP server: /  (the page), /api/status (the same data as JSON), /screen.png, and
-POST /control (stop | start | restart: writes a request file; the supervisor acts on it)."""
+POST /control (stop | start | restart | play [minutes] | resume: writes a request file; the supervisor
+acts on it)."""
 from __future__ import annotations
 
 import json
@@ -70,7 +71,10 @@ def make_handler(config: Config):
                 if action not in control.ACTIONS:
                     self._send(400, b"unknown action", "text/plain")
                     return
-                control.request(config.root, action)
+                minutes = None
+                if action == "play":  # a missing or non-numeric value means the default; the range is clamped
+                    minutes = control.clamp_minutes((form.get("minutes") or [""])[0])
+                control.request(config.root, action, minutes)
                 self.send_response(303)  # back to the page, which shows the request pending
                 self.send_header("Location", "/")
                 self.send_header("Content-Length", "0")

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from html import escape as e
 
+from ksbot import control
 from ksbot.status.collect import ago, until
 
 CSS = """
@@ -28,6 +29,8 @@ button{background:#238636;color:#fff;border:0;border-radius:8px;padding:11px 16p
 .danger{background:#b62324}
 .ctl{display:flex;flex-direction:column;gap:6px;margin-left:auto;align-self:flex-start}
 .ctl form{margin:0}.mini{padding:6px 12px;font-size:13px;margin:0;width:100%}
+.ctl .play{display:flex;gap:6px;align-items:center}.ctl .play input{width:52px;padding:5px;font-size:13px;
+ background:#0d1117;color:#c9d1d9;border:1px solid #30363d;border-radius:6px}
 .card{border-top:1px solid #263040;padding:12px 0}.card:first-of-type{border-top:0;padding-top:0}
 .slot{margin:8px 0 0 10px;padding:8px 0 0 10px;border-left:3px solid #263040}
 .row{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
@@ -214,6 +217,9 @@ def _doing(d: dict) -> str:
 
 
 # ------------------------------------------------------------------ folded sections
+PLAY_ASK = "Pause the bot while you play? It finishes its current step, stays stopped, and starts again by itself."
+
+
 def _controls(d: dict) -> str:
     """Stop / Start / Restart, small, for the top right of the banner. They only write a request
     file; the supervisor does the work."""
@@ -226,8 +232,17 @@ def _controls(d: dict) -> str:
                 f'<input type="hidden" name="action" value="{action}">'
                 f'<button type="submit" class="mini {cls}">{label}</button></form>')
 
-    first = (btn("start", "Start", "Start the bot?") if p.get("paused")
-             else btn("stop", "Stop", "Stop the bot? It finishes its current step, then stays stopped until you press Start.", "danger"))
+    if p.get("playing_until"):
+        first = btn("resume", "Resume now", "Start the bot again now?")
+    elif p.get("paused"):
+        first = btn("start", "Start", "Start the bot?")
+    else:
+        first = btn("stop", "Stop", "Stop the bot? It finishes its current step, then stays stopped until you press Start.", "danger")
+        first += (f'<form method="post" action="/control" class="play" onsubmit="return confirm(&quot;{PLAY_ASK}&quot;)">'
+                  f'<input type="hidden" name="action" value="play">'
+                  f'<input type="number" name="minutes" value="{control.DEFAULT_PLAY_MINUTES}" min="1" '
+                  f'max="{control.MAX_PLAY_MINUTES}" title="minutes" aria-label="minutes">'
+                  f'<button type="submit" class="mini">I&#39;m playing</button></form>')
     return (f'<div class="ctl">{first}'
             + btn("restart", "Restart", "Restart the supervisor, bot and this page? The page is unavailable for about half a minute.")
             + '</div>')
@@ -239,6 +254,10 @@ def _ctl_state(d: dict) -> str:
         return ""
     if p.get("pending"):
         return f' &middot; <b>{e(p["pending"])} requested</b>'
+    if p.get("playing_until"):
+        at = datetime.fromtimestamp(p["playing_until"], d["now"].tzinfo)
+        left = max(1, -(-int(p["playing_until"] - d["now"].timestamp()) // 60))
+        return f" &middot; <b>Paused while you play: resumes at {at:%H:%M} (in {left} min)</b>"
     if p.get("paused"):
         return " &middot; <b>bot stopped by you</b>"
     return ""

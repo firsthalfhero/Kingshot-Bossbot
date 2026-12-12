@@ -102,12 +102,12 @@ Deploy order (never pull into the live checkout while the bot is running):
    between actions and while sleeping, so it normally exits within a minute. If either is still running
    after 5 minutes, stop and tell the user. Never kill processes and never delete lock files (the emulator
    recovery exception below is for the bot's own code only, not for people or agents).
-   Record first whether the bot is paused (`PAUSED` exists): a paused supervisor does not exit on `STOP`,
-   so if it is paused, stop and tell the user. Do not press Restart: it ends the pause and starts the bot.
+   Record first whether the bot is paused (`PAUSED` exists; this includes a timed "I'm playing" pause):
+   a paused supervisor does not exit on `STOP`, so if it is paused, stop and tell the user. Do not press Restart: it ends the pause and starts the bot.
 3. In the live checkout: `git pull --ff-only`. If it fails, stop and tell the user; never reset or force.
 4. Delete the `STOP` file, then start `supervisor.py` with the same flags as before. If `PAUSED` exists,
    the bot stays stopped: press Start on the page (or write `start` to `CONTROL`) only if the bot was
-   running before the deploy.
+   running before the deploy. A playing pause that has run out by then ends by itself and the bot starts.
 5. Watch the first cycle and report to the user, including anything the PR listed under
    "Not verified on the real game".
 
@@ -126,6 +126,13 @@ Every process, server or background job has exactly one owner, and nothing is le
   `PAUSED` survives a supervisor restart or a reboot: a supervisor started while it exists brings up the page
   but no bot until Start (or Restart) is pressed. A Stop pressed while no supervisor was running is honoured
   at the next start.
+- **"I'm playing"** (status page button with a minutes field, or `play 90` in `CONTROL`; plain `play` is 60
+  minutes, the most is 240) is a Stop with an expiry: the supervisor stops the bot (no taps at all) and
+  `PAUSED` records the resume time. The supervisor starts the bot again then, whether or not the page is up,
+  and a new supervisor does the same. `resume` (the page's "Resume now") or Start ends it early; Stop turns it
+  into an ordinary indefinite Stop; `resume` does nothing on an ordinary Stop. A playing `PAUSED` that is
+  unreadable or more than 240 minutes ahead counts as expired, so it cannot keep the bot down for good.
+  Emulator recovery stays off while `PAUSED` exists, a playing pause included. A `STOP` file that is not the supervisor's own holds the resume back (logged once) until it is removed.
 - Anything started for a quick look (a preview server, a test run in the background, a worktree) is
   stopped or removed in the same task, and the process list is checked at the end: exactly one supervisor,
   one bot and one status page, no conflict-copy files in the project folder.
@@ -184,6 +191,10 @@ until the user agrees to a restart, because every restart is live. Then deploy a
 The one `STOP` it removes is the supervisor's own temporary one (its text is `control.OWN_STOP_TEXT`), left by a supervisor that died while stopping its bot, and only when no supervisor is running and the file is at least 5 minutes old. A `STOP` that the User or an agent creates is never removed.
 
 The supervisor writes `logs/supervisor.heartbeat` each loop. If it is stale (15 minutes) on two watchdog runs in a row, the watchdog logs it and sends one message; it never kills the supervisor. Watchdog failures are logged to `logs/watchdog.log`.
+
+Silent-stop evidence (observe only, `docs/INCIDENT_2026-12-07.md`): the bot rewrites `bot.heartbeat` (pid, time, phase) in the local lock folder at most every 30 seconds, while asleep as well as while working. The status page shows a red flag when a supervisor is running, the bot is not paused and that heartbeat is older than 20 minutes; with two consecutive stale watchdog runs the watchdog logs it and sends one message (once per hang), and never kills anything. No heartbeat file means no flag. The supervisor appends to `logs/supervisor.log` (start with parent process names, bot start and exit, an `ending:` line on every exit), and before starting a supervisor the watchdog logs one line to `logs/watchdog.log` with the last heartbeats, the last bot log time, STOP / PAUSED, and whether the previous supervisor ended cleanly or was a "silent stop".
+
+Watchdog visibility and alerts (`ksbot/watchdog_state.py`, `ksbot/alerts.py`). The status page reads `logs/watchdog.json` (the list of start times the watchdog writes; no other state) and shows when the watchdog last started the supervisor and how many starts fell in the last hour. It turns RED at 2 or more starts within the last hour (a second death in an hour is a restart loop, not a one-off); at 3 (`MAX_STARTS_PER_HOUR`) the text also says the watchdog has hit its limit and will not start the supervisor again this hour. A missing or corrupt file shows nothing. When the watchdog finds the supervisor down and starts it, it logs and then sends one short message (the same `notify:` settings of `local.yml` as the supervisor's reports; `ksbot/alerts.py` is the one place that sends). When the hourly limit stops it from starting the supervisor, it sends one message saying the stack is down and will stay down for now. Each kind is sent at most once per 60 minutes; the record is `watchdog.alert.json` in the local lock folder of the checkout (`ksbot.lock.lock_dir`, outside the synced project folder). Every alert and every one held back is logged to `logs/watchdog.log` first. If the record cannot be read or written the alert is held back (it never spams), and the supervisor is started regardless.
 
 The task runs at priority 4 (normal), because the supervisor, bot and status page inherit it; the Task Scheduler default (7) made the status page several times slower. After pulling a change to `tools/install_watchdog.ps1` (including the one that added the priority), the user re-runs the script once to re-register the task; agents do not run it. Until then `supervisor.py` raises its own priority to normal at startup.
 

@@ -9,16 +9,24 @@ anything) and saves the diagnosis to logs/diagnosis-<time>.txt. At most one diag
 The supervisor never restarts a bot that crashed; to stop everything create the STOP file (or Ctrl+C).
 The status page's buttons write a CONTROL file (ksbot/control.py): stop = stop the bot but keep the
 supervisor and page up (PAUSED file), start = run the bot again, restart = stop the bot and the page and
-launch a fresh supervisor (picks up merged code).
+launch a fresh supervisor (picks up merged code). "play <minutes>" is Stop with an expiry (the User is playing
+the account): PAUSED records the resume time, and this loop starts the bot again then (control.resume_due),
+or earlier on "resume" / Start. See ksbot/control.py.
 PAUSED survives a supervisor that dies: the next one (started by watchdog.py or by hand) brings up the page
 but no bot until Start is pressed. Restart ends the pause. The STOP file the supervisor writes to stop its
 bot carries control.OWN_STOP_TEXT; it never overwrites or removes any other STOP.
+Reports to the User's assistant go through ksbot.alerts.notify (also used by the watchdog).
 The loop rewrites logs/supervisor.heartbeat so watchdog.py can report a supervisor that is alive but hung.
+logs/supervisor.log is an append-only evidence log (never raises): a line when it starts (pid, parent pid and
+the names of its ancestor processes, to show what launched it), when the bot starts and exits, and an
+"ending: <reason>" line on every way out of main(). A last line that is not an "ending" line means the
+supervisor was killed from outside without a trace (a "silent stop"); watchdog.py reads that. Observe only.
 Only one supervisor may run: it holds ksbot.supervisor.lock (in the local lock folder, see ksbot.lock.lock_dir) for its whole life,
 and a second one refuses to start (exit code 4) without launching a bot. The bot itself queues on ksbot.lock.
 """
 import datetime
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -29,7 +37,7 @@ import time
 ROOT = pathlib.Path(__file__).parent
 sys.path.insert(0, str(ROOT))  # run as a script from anywhere: `ksbot` must be importable
 from ksbot import control  # noqa: E402 - stdlib-only module
-from ksbot.localsettings import notify_settings  # noqa: E402 - machine-specific values live in local.yml
+from ksbot.alerts import notify  # noqa: E402 - stdlib-only module; the watchdog sends through it too
 from ksbot.lock import InstanceLock, lock_file  # noqa: E402 - stdlib-only module
 from ksbot.procutil import HIDDEN_LAUNCH, NO_WINDOW  # noqa: E402 - stdlib-only module
 
@@ -40,9 +48,9 @@ STATE = ROOT / "state.json"
 COOLDOWN = datetime.timedelta(hours=1)
 BAD_LINE = re.compile(r"\b(ERROR|ALERT)\b|Traceback")
 
+SUPERVISOR_LOG = ROOT / "logs" / "supervisor.log"
+SUPERVISOR_LOG_ENV = "KSBOT_SUPERVISOR_LOG"  # tests point this at a temporary file (tests/conftest.py)
 HEARTBEAT = datetime.timedelta(hours=4)
-MAX_NOTIFY_CHARS = 1500  # one plain-ASCII report; long enough to carry the cause and the restart steps
-_notify_off_logged = False  # log "notifications are off" once, not on every report
 
 PROMPT = """You are diagnosing the Kingshot bot in {root}. Trigger: {reason}.
 Read-only investigation: read README.md, PLAN.md, logs/ksbot.log (last ~100 lines), state.json and the newest images in logs/shots/.
@@ -51,6 +59,39 @@ Say what went wrong, whether the game or the bot is at fault, whether the accoun
 Last log lines:
 {tail}
 """
+
+
+def log_event(msg: str) -> None:
+    """Append one timestamped line to logs/supervisor.log. Never raises: evidence must not be able to stop us."""
+    try:
+        path = pathlib.Path(os.environ.get(SUPERVISOR_LOG_ENV) or SUPERVISOR_LOG)
+        path.parent.mkdir(exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except OSError:
+        pass
+
+
+def ancestry(pid: int, levels: int = 4) -> str:
+    """'pid name <- pid name ...' for process `pid` and its parents, to show what launched us (a terminal, the
+    Task Scheduler, a tool session). Windows only, best effort, bounded by a timeout; never raises."""
+    if sys.platform != "win32":
+        return "unknown (not Windows)"
+    ps = (f"$p={int(pid)}; 1..{int(levels)} | ForEach-Object {{ $c = Get-CimInstance Win32_Process -Filter "
+          "\"ProcessId=$p\"; if ($c) { \"$($c.ProcessId) $($c.Name)\"; $p = $c.ParentProcessId } }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                             timeout=20, creationflags=NO_WINDOW).stdout.splitlines()
+        names = [" ".join(line.split()) for line in out if line.strip()]
+        return " <- ".join(names) if names else f"{pid} (no longer running)"
+    except Exception as e:  # noqa: BLE001
+        return f"unknown ({type(e).__name__})"
+
+
+def end(reason: str, code: int) -> int:
+    """Record why main() is returning `code`, and return it."""
+    log_event(f"ending: {reason} (exit code {code})")
+    return code
 
 
 def tail(n: int = 60) -> str:
@@ -162,28 +203,6 @@ def restore_normal_priority() -> None:
             step()
         except Exception as e:  # noqa: BLE001
             print(f"[supervisor] warning: could not raise {name} priority: {e}", file=sys.stderr)
-
-
-def notify(msg: str) -> bool:
-    """Send a short plain-ASCII report to the User's assistant over ssh (best effort, never raises). True if sent.
-    The ssh host and the remote command come from local.yml; without them nothing is sent."""
-    global _notify_off_logged
-    settings = notify_settings()
-    if settings is None:
-        if not _notify_off_logged:
-            _notify_off_logged = True
-            print("[supervisor] notifications are off: no notify.ssh_host / notify.command in local.yml")
-        return False
-    ssh_host, command = settings
-    clean = re.sub(r"[^A-Za-z0-9 .,:;()/%+=_-]", " ", msg)
-    clean = re.sub(r"\s+", " ", clean).strip()[:MAX_NOTIFY_CHARS]
-    try:
-        res = subprocess.run(["ssh", ssh_host, command.format(msg="Kingshot bot: " + clean)],
-                             capture_output=True, text=True, timeout=90, creationflags=NO_WINDOW)
-        return res.returncode == 0
-    except Exception as e:  # noqa: BLE001
-        print(f"[supervisor] could not notify assistant: {e}")
-        return False
 
 
 def _when(iso: str | None) -> str:
@@ -317,6 +336,7 @@ def stop_bot(proc) -> None:
                 proc.kill()
     finally:
         control.clear_own_stop(ROOT)
+        log_event(f"bot stopped on request (exit code {proc.poll()})")
 
 
 ORPHAN_STOP_SECONDS = 15  # a sleeping bot looks for STOP every 5 s
@@ -341,6 +361,23 @@ def stop_orphan_bot() -> None:
         control.clear_own_stop(ROOT)
 
 
+def _now() -> float:
+    return time.time()  # one place to fake in tests
+
+
+def start_bot(py: str, why: str):
+    """Start the bot live and end any pause (Start, and a playing pause's resume, both come here)."""
+    control.set_paused(ROOT, False)
+    proc = subprocess.Popen([py, "-m", "ksbot", "--live"], cwd=ROOT, creationflags=NO_WINDOW)
+    print(f"[supervisor] bot started (pid {proc.pid})")
+    log_event(f"bot started pid {proc.pid} ({why})")
+    return proc
+
+
+def _clock(epoch: float) -> str:
+    return datetime.datetime.fromtimestamp(epoch).strftime("%H:%M")
+
+
 def beat() -> None:
     try:
         (ROOT / control.HEARTBEAT_FILE).write_text(datetime.datetime.now().isoformat(), encoding="ascii")
@@ -362,14 +399,25 @@ def relaunch_supervisor() -> None:
 
 
 def main() -> int:
+    try:
+        return _main()
+    except BaseException as e:  # noqa: BLE001 - leave a trace of any way out, then let it propagate
+        log_event(f"ending: uncaught {type(e).__name__}: {str(e)[:200]}")
+        raise
+
+
+def _main() -> int:
     lock = InstanceLock(SUPERVISOR_LOCK, "supervisor", legacy=ROOT / "ksbot.supervisor.lock")
     if not lock.try_acquire():  # held until this process exits; the OS frees it if we die
         holder = lock.holder()
         print(f"[supervisor] another supervisor is already running "
               f"({holder.describe() if holder else 'holder unknown'}); not starting a second one "
               "and not launching a bot", file=sys.stderr)
+        log_event(f"refused: another supervisor is already running ({holder.describe() if holder else 'holder unknown'})")
         return EXIT_ALREADY_RUNNING
     (ROOT / "logs").mkdir(exist_ok=True)
+    log_event(f"start pid {os.getpid()} parent pid {os.getppid()}")
+    log_event("start ancestors: " + ancestry(os.getppid()))
     beat()
     py = sys.executable
     keep_awake()
@@ -377,37 +425,62 @@ def main() -> int:
     if control.pending(ROOT) == "stop":  # pressed while no supervisor was there to act on it
         control.set_paused(ROOT, True)
     control.clear(ROOT)  # any other request left from before this start is stale
+    if control.resume_due(ROOT, _now()):  # a playing pause that ended (or cannot be trusted) while we were away
+        log_event("playing pause over at supervisor start: the bot starts normally")
+        control.set_paused(ROOT, False)
     paused = control.is_paused(ROOT)
     proc = None
     if not paused:
         proc = subprocess.Popen([py, "-m", "ksbot", "--live"], cwd=ROOT, creationflags=NO_WINDOW)
         print(f"[supervisor] bot started (pid {proc.pid}); STOP file or Ctrl+C to end")
+        log_event(f"bot started pid {proc.pid}")
     status_proc = start_status_page()
     last_status_try = datetime.datetime.now()
     if paused:
         print("[supervisor] PAUSED: not starting the bot until Start is pressed on the status page")
         stop_orphan_bot()
-        notify("supervisor started; the bot stays stopped because Stop was pressed on the status page. "
-               "Press Start there to run it. " + status_line())
+        until = control.playing_until(ROOT, _now())
+        if until is not None:
+            notify(f"supervisor started; the bot stays stopped while you play and starts again at {_clock(until)}. "
+                   + status_line())
+        else:
+            notify("supervisor started; the bot stays stopped because Stop was pressed on the status page. "
+                   "Press Start there to run it. " + status_line())
     else:
         notify("started live under the supervisor. " + status_line())
     last_beat = datetime.datetime.now()
     last_diag = datetime.datetime.min
     log_pos = LOG.stat().st_size if LOG.exists() else 0
+    resume_held = False
     try:
         while True:
             beat()
             wait_or_control(20)
-            action = control.pending(ROOT)
+            action, minutes = control.pending_request(ROOT)
             if action:
                 control.clear(ROOT)
                 print(f"[supervisor] status page asked for: {action}")
-                if action == "start":
+                if action == "resume" and not (proc is None and control.is_play_pause(ROOT)):
+                    log_event("resume ignored: not in a playing pause (a plain Stop needs Start)")
+                    continue
+                if action in ("start", "resume"):
                     if proc is None:
-                        control.set_paused(ROOT, False)
-                        proc = subprocess.Popen([py, "-m", "ksbot", "--live"], cwd=ROOT, creationflags=NO_WINDOW)
+                        proc = start_bot(py, "Start pressed" if action == "start" else "resume pressed")
                         log_pos = LOG.stat().st_size if LOG.exists() else 0
-                        print(f"[supervisor] bot started (pid {proc.pid})")
+                        if action == "resume":
+                            notify("resumed: the playing pause was ended from the status page. " + status_line())
+                    continue
+                if action == "play":
+                    if proc is None and not control.is_play_pause(ROOT):
+                        log_event("play ignored: the bot is stopped with Stop (needs Start first)")
+                        continue
+                    resume_at = control.set_play_pause(ROOT, _now(), minutes)  # first, like Stop: dying mid-stop keeps it
+                    log_event(f"playing pause until {_clock(resume_at)} ({minutes} min)")
+                    if proc is not None:
+                        stop_bot(proc)
+                        proc = None
+                    notify(f"paused while you play: the bot is stopped and starts again at {_clock(resume_at)} "
+                           f"(in {minutes} min). The supervisor and page are still running.")
                     continue
                 if action == "stop":
                     control.set_paused(ROOT, True)  # first: dying mid-stop must not undo the User's Stop
@@ -421,8 +494,20 @@ def main() -> int:
                 control.set_paused(ROOT, False)  # Restart runs the whole stack, bot included
                 stop_status_page(status_proc)
                 lock.release()
+                code = end("restart requested; a fresh supervisor is being launched", 0)  # before it starts
                 relaunch_supervisor()
-                return 0
+                return code
+            if proc is None and control.resume_due(ROOT, _now()):  # a playing pause has run out
+                if (ROOT / "STOP").exists() and not control.is_own_stop(ROOT):
+                    if not resume_held:  # the User's kill switch wins; say so once, not every turn
+                        resume_held = True
+                        log_event("playing pause is over but the resume is held: a STOP file exists")
+                else:
+                    resume_held = False
+                    proc = start_bot(py, "playing pause over")
+                    log_pos = LOG.stat().st_size if LOG.exists() else 0
+                    notify("resumed: your playing pause is over, the bot is running again. " + status_line())
+                    continue
             if proc is None:  # stopped on request: keep the page up, nothing else to do
                 if (status_proc is None or status_proc.poll() is not None) and \
                         datetime.datetime.now() - last_status_try >= STATUS_RESTART_COOLDOWN:
@@ -454,17 +539,18 @@ def main() -> int:
                 diagnose(reason)
             if proc.poll() is not None:
                 print("[supervisor] bot has exited; supervisor ending (no auto-restart)")
+                log_event(f"bot exited with code {proc.returncode}")
                 last_line = (tail(1) or "").strip()[:200]
                 stop_present = (ROOT / "STOP").exists() or "STOP file present" in tail(5)
                 notify(describe_exit(proc.returncode, stop_present, last_line, status_line()))
                 stop_status_page(status_proc)
-                return proc.returncode or 0
+                return end("the bot exited; no auto-restart", proc.returncode or 0)
     except KeyboardInterrupt:
         if proc is not None:
             proc.terminate()
         stop_status_page(status_proc)
         notify("supervisor interrupted by Ctrl+C; bot stopped.")
-        return 130
+        return end("interrupted by Ctrl+C", 130)
 
 
 if __name__ == "__main__":

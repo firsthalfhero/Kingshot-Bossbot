@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+from ksbot import heartbeat
 from ksbot import lock as locking
 from ksbot.config import Config
 from ksbot.device import DeviceError
@@ -108,7 +109,10 @@ class Runner:
         self.live, self.observe_only = live, observe_only
         self.log = log or logging.getLogger("ksbot.runner")
         self.now = now
-        self.sleep = sleep or time.sleep
+        self._raw_sleep = sleep or time.sleep
+        self.sleep = self._beating_sleep  # tasks and recovery sleep through this, so they beat too
+        self._beater = heartbeat.Beater(config.root)
+        self._phase = "starting"
         self.rng = rng or random.Random()
         self._result_due: dict[str, datetime | None] = {}
         self._dry_records: dict[str, TaskRecord] = {}
@@ -122,6 +126,16 @@ class Runner:
     # ------------------------------------------------------------ helpers
     def stop_requested(self) -> bool:
         return self.config.stop_file.exists()
+
+    def beat(self, phase: str | None = None, force: bool = False) -> None:
+        """Write the bot's heartbeat (throttled; never raises, see ksbot/heartbeat.py)."""
+        if phase is not None:
+            self._phase = phase
+        self._beater.beat(self._phase, force)
+
+    def _beating_sleep(self, seconds: float) -> None:
+        self.beat()
+        self._raw_sleep(seconds)
 
     def _save(self) -> None:
         self.state.save(self.config.state_path)
@@ -251,6 +265,7 @@ class Runner:
     def _cycle(self) -> Wake | None:
         if self.budget is not None:
             self.budget.new_cycle()
+        self.beat("cycle")
         if self.stop_requested():
             return None
         now = self.now()
@@ -392,6 +407,7 @@ class Runner:
             if not self._is_due(task, now):
                 return
             self.log.info("running task %s%s", task.name, "" if self.live else " (dry-run)")
+            self.beat(f"running task {task.name}", force=True)
             if self.live:
                 self.state.running = {"task": task.name, "since": now.isoformat()}
                 self._save()  # so the status page can say what is running right now
@@ -416,6 +432,7 @@ class Runner:
             self.log.exception("task %s raised: %s", task.name, e)
             self._failure_shot(f"{task.name}-error")
         finally:
+            self._phase = "cycle"
             self.state.running = None
             self._save()
 
@@ -525,7 +542,9 @@ class Runner:
     def _sleep_until(self, wake: Wake) -> bool:
         """Sleep in small chunks. False if the STOP file appeared."""
         self.log.info("next wake at %s because %s", wake.at.strftime("%H:%M:%S"), wake.reason)
+        self.beat(f"sleeping until {wake.at.strftime('%H:%M:%S')}", force=True)
         while True:
+            self.beat()
             if self.stop_requested():
                 return False
             remaining = (wake.at - self.now()).total_seconds()
@@ -541,6 +560,7 @@ class Runner:
                 print(line)
                 self.log.warning(line)
         self.log.info("starting in %s mode, stop file: %s", mode, self.config.stop_file)
+        self.beat("starting", force=True)
         code = self.preflight()
         if code:
             return EXIT_OK if self.stop_requested() else code

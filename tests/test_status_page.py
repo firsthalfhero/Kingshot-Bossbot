@@ -2,6 +2,8 @@
 import json
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from ksbot.activity import building_from_row, split_title, upgrade_text
 from ksbot.config import config_from_dict
 from ksbot.state import State
@@ -471,3 +473,101 @@ def test_genuine_silence_without_an_announced_sleep_still_alarms(tmp_path):
     lines = [f"{t0.strftime('%Y-%m-%d %H:%M:%S')},000 INFO    ksbot.runner: cycle start"]
     h = _health_for_log(tmp_path, lines, t0 + timedelta(minutes=46))
     assert any("no log activity" in f["text"] for f in h["flags"])
+
+
+# ---- the bot's heartbeat flag
+
+def _health_for_heartbeat(tmp_path, beat_age_minutes, procs=None, write=True):
+    from ksbot import heartbeat
+    now = datetime(2026, 12, 7, 17, 40, 0).astimezone()
+    cfg = config_from_dict({}, root=tmp_path)
+    if write:
+        heartbeat.write(tmp_path, "sleeping until 17:30:32", now=now - timedelta(minutes=beat_age_minutes))
+    st = State()
+    st.queue_end = {"0": now + timedelta(hours=1), "1": now + timedelta(hours=1)}
+    log = C.log_report([f"{now.strftime('%Y-%m-%d %H:%M:%S')},000 INFO    ksbot.runner: cycle start"], now)
+    base = {"problems": [], "roles": {"supervisor": [{"pid": 1}], "bot": [{"pid": 2}]}, "paused": False}
+    return C.health_report(cfg, st, procs or base, log, now, None, None)
+
+
+def test_a_stale_bot_heartbeat_with_a_running_supervisor_is_a_red_flag(tmp_path):
+    h = _health_for_heartbeat(tmp_path, 25)
+    flag = next(f for f in h["flags"] if "heartbeat" in f["text"])
+    assert flag["sev"] == "red" and h["level"] == "red"
+    assert "25 min" in flag["text"] and "may be hung or stopped silently" in flag["text"]
+    assert any("bot heartbeat" in i for i in h["info"])
+
+
+def test_a_fresh_bot_heartbeat_is_only_information(tmp_path):
+    h = _health_for_heartbeat(tmp_path, 1)
+    assert h["flags"] == [] and any("bot heartbeat 1m 00s ago (sleeping until 17:30:32)" in i for i in h["info"])
+
+
+def test_no_heartbeat_file_means_no_flag(tmp_path):
+    h = _health_for_heartbeat(tmp_path, 99, write=False)
+    assert h["flags"] == [] and h["info"] == []
+
+
+def test_a_stale_heartbeat_is_not_flagged_when_paused_or_without_a_supervisor(tmp_path):
+    paused = {"problems": [], "roles": {"supervisor": [{"pid": 1}], "bot": []}, "paused": True}
+    assert not any("heartbeat" in f["text"] for f in _health_for_heartbeat(tmp_path, 60, paused)["flags"])
+    none = {"problems": ["no supervisor is running"], "roles": {"supervisor": [], "bot": []}, "paused": False}
+    assert not any("heartbeat" in f["text"] for f in _health_for_heartbeat(tmp_path, 60, none)["flags"])
+
+
+# ---- the watchdog's starts
+
+def _health_for_watchdog(tmp_path, minutes_ago=None, raw=None):
+    now = datetime(2026, 12, 7, 17, 40, 0).astimezone()
+    cfg = config_from_dict({}, root=tmp_path)
+    (tmp_path / "logs").mkdir(exist_ok=True)
+    if raw is not None:
+        (tmp_path / "logs" / "watchdog.json").write_text(raw, encoding="utf-8")
+    elif minutes_ago is not None:
+        (tmp_path / "logs" / "watchdog.json").write_text(json.dumps(
+            [(now.replace(tzinfo=None) - timedelta(minutes=m)).isoformat() for m in minutes_ago]), encoding="utf-8")
+    st = State()
+    st.queue_end = {"0": now + timedelta(hours=1), "1": now + timedelta(hours=1)}
+    log = C.log_report([f"{now.strftime('%Y-%m-%d %H:%M:%S')},000 INFO    ksbot.runner: cycle start"], now)
+    base = {"problems": [], "roles": {"supervisor": [{"pid": 1}], "bot": [{"pid": 2}]}, "paused": False}
+    return C.health_report(cfg, st, base, log, now, None, None)
+
+
+def _watchdog_flags(h):
+    return [f for f in h["flags"] if "watchdog" in f["text"]]
+
+
+def test_no_watchdog_starts_shows_nothing(tmp_path):
+    h = _health_for_watchdog(tmp_path, [])
+    assert not _watchdog_flags(h) and not any("watchdog" in i for i in h["info"])
+    assert not any("watchdog" in i for i in _health_for_watchdog(tmp_path)["info"])  # and no file at all
+
+
+def test_one_watchdog_start_is_information_only(tmp_path):
+    h = _health_for_watchdog(tmp_path, [30])
+    assert not _watchdog_flags(h)
+    assert "watchdog started the supervisor 30m 00s ago; 1 start(s) in the last hour" in h["info"]
+
+
+def test_two_watchdog_starts_in_an_hour_are_a_red_restart_loop(tmp_path):
+    h = _health_for_watchdog(tmp_path, [50, 10])
+    (flag,) = _watchdog_flags(h)
+    assert flag["sev"] == "red" and "2 times" in flag["text"] and "restart loop" in flag["text"]
+    assert "hit its limit" not in flag["text"]
+    assert any("watchdog started the supervisor 10m 00s ago; 2 start" in i for i in h["info"])
+
+
+def test_three_watchdog_starts_say_the_limit_is_hit(tmp_path):
+    (flag,) = _watchdog_flags(_health_for_watchdog(tmp_path, [50, 30, 10]))
+    assert flag["sev"] == "red" and "hit its limit" in flag["text"] and "will not start the supervisor again" in flag["text"]
+
+
+def test_old_watchdog_starts_do_not_count(tmp_path):
+    h = _health_for_watchdog(tmp_path, [300, 200, 100, 70])
+    assert not _watchdog_flags(h) and any("0 start(s) in the last hour" in i for i in h["info"])
+
+
+@pytest.mark.parametrize("raw", ["{broken", "", "42", '["not a time"]', '{"a": 1}', "[null]"])
+def test_a_corrupt_watchdog_file_shows_nothing_and_does_not_raise(tmp_path, raw):
+    h = _health_for_watchdog(tmp_path, raw=raw)
+    assert not _watchdog_flags(h) and not any("watchdog" in i for i in h["info"])

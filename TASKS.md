@@ -20,6 +20,8 @@ rewards, so a second account becomes possible. Gems are never spent by the bot.
       it is not running (never when `STOP` exists; max 3 starts an hour). (PR: supervisor-watchdog)
 - [ ] Find out why everything stopped silently at 17:17 on 2026-12-07 (no error logged). Working theory:
       the processes were children of a tool session that ended. The watchdog launches from outside it.
+      Investigation and observe-only detection (bot heartbeat, supervisor.log, watchdog evidence line):
+      `docs/INCIDENT_2026-12-07.md`. Cause still unproven; tick this when a silent stop has been explained.
 - [ ] Status page shows the watchdog: last start, starts in the last hour, and a red flag when it
       refused to restart (crash loop).
 - [ ] Alerts out of the supervisor into `ksbot/alerts.py`; phone alert when the stack was down.
