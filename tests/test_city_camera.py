@@ -16,7 +16,8 @@ from conftest import require_fixture
 
 from ksbot import city_camera as CC
 from ksbot import navigation, regions as R, screens
-from ksbot.city_camera import CameraError, CameraNotSettled, CityCamera, DragCapReached, NotHome
+from ksbot.city_camera import (CameraError, CameraLost, CameraNotSettled, CameraOvershoot, CityCamera,
+                               DragCapReached, NotHome)
 from ksbot.config import ConfigError, config_from_dict
 from ksbot.device import FakeDevice, TapGate
 from ksbot.model import Target
@@ -53,14 +54,20 @@ for bx, by, bw, bh in CC.UI_BLOCKS:
 class CamDevice(FakeDevice):
     """A fake device whose camera moves when dragged (view moves by gain * finger travel), clamped to the
     world. `glide`: the first frame after a drag shows half the movement. `animate`: a few blobs change
-    every frame. `jitter`: the view shakes every frame, so it never rests. `world`: another map."""
+    every frame. `jitter`: the view shakes every frame, so it never rests. `world`: another map.
+    `lag`: a drag only takes effect after that many screenshots (the game lags behind the input). `fling`: the
+    view really moves this many times the finger travel (a glide). `jump`: {n: (dx, dy)} extra camera movement
+    on the n-th swipe (1-based), e.g. a fling that carries the view out of overlap."""
 
-    def __init__(self, start, gain=0.85, *, glide=False, animate=False, jitter=False, world=None):
+    def __init__(self, start, gain=0.85, *, glide=False, animate=False, jitter=False, world=None,
+                 lag=0, fling=1.0, jump=None, shake_after=None):
         super().__init__([WORLD[:1280, :720]])
         self.world = WORLD if world is None else world
         self.cam = [float(start[0]), float(start[1])]
         self.gain, self.glide, self.animate, self.jitter = gain, glide, animate, jitter
         self._pending = None
+        self.lag, self.fling, self.jump, self.shake_after = lag, fling, dict(jump or {}), shake_after
+        self._queued = None  # [screenshots still to wait, target camera position]
         self._n = 0
         self._rng = np.random.default_rng(3)
 
@@ -73,7 +80,7 @@ class CamDevice(FakeDevice):
         if self._pending is not None:  # still gliding: halfway between the old and the new position
             cx, cy = (cx + self._pending[0]) / 2, (cy + self._pending[1]) / 2
             self._pending = None
-        if self.jitter:
+        if self.jitter or (self.shake_after is not None and len(self.swipes) >= self.shake_after):
             cx, cy = cx + self._rng.integers(-60, 60), cy + self._rng.integers(-60, 60)
         x, y = self._clamp(int(round(cx)), int(round(cy)))
         img = self.world[y:y + 1280, x:x + 720].copy()
@@ -86,6 +93,11 @@ class CamDevice(FakeDevice):
         return img
 
     def screenshot(self):
+        if self._queued is not None:
+            if self._queued[0] <= 0:
+                self.cam, self._queued = list(self._queued[1]), None
+            else:
+                self._queued[0] -= 1
         self._frames = [self._view()]
         self._index = 0
         return super().screenshot()
@@ -93,8 +105,13 @@ class CamDevice(FakeDevice):
     def _send_swipe(self, x1, y1, x2, y2, duration_ms):
         self.swipes.append((x1, y1, x2, y2, duration_ms))
         old = tuple(self.cam)
-        self.cam[0], self.cam[1] = self._clamp(self.cam[0] + self.gain * (x1 - x2),
-                                               self.cam[1] + self.gain * (y1 - y2))
+        extra = self.jump.get(len(self.swipes), (0, 0))
+        target = self._clamp(self.cam[0] + self.fling * self.gain * (x1 - x2) + extra[0],
+                             self.cam[1] + self.fling * self.gain * (y1 - y2) + extra[1])
+        if self.lag:
+            self._queued = [self.lag, target]
+            return
+        self.cam[0], self.cam[1] = target
         if self.glide:
             self._pending = old
 
@@ -118,6 +135,15 @@ def frame_at(x, y, animate=False, seed=0):
     d = CamDevice((x, y), animate=animate)
     d._rng = np.random.default_rng(seed)
     return d.screenshot().image
+
+
+def assert_only_safe_drags(dev):
+    """Every swipe the device saw is a city drag with both ends inside the safe rectangle; nothing was tapped."""
+    x0, y0, x1, y1 = R.CITY_PAN_SAFE
+    assert not dev.taps and not dev.holds and dev.backs == 0
+    for a, b, c, d, ms in dev.swipes:
+        assert x0 <= a <= x1 and x0 <= c <= x1 and y0 <= b <= y1 and y0 <= d <= y1 and ms == R.CITY_PAN_MS
+        assert max(abs(a - c), abs(b - d)) <= CC.DRAG_PX + 2 * R.CITY_PAN_JITTER  # far below CITY_PAN_MAX
 
 
 # ---------------------------------------------------------------- registration
@@ -151,6 +177,52 @@ def test_unrelated_frames_have_no_confidence():
     assert CC.measure_shift(a, b)[2] == 0.0
 
 
+def with_static_band(a, b, y0=240, y1=720, x1=600):
+    """b with a band of frame a pasted over it: content that does not move although the view did (a static
+    overlay the UI blocks do not cover, which is what fooled the first live run)."""
+    out = b.copy()
+    out[y0:y1, :x1] = a[y0:y1, :x1]
+    return out
+
+
+def test_register_trusts_a_right_shift_and_identical_frames():
+    a = frame_at(700, 600)
+    reg = CC.register(a, frame_at(700 - 90, 600 + 60))
+    assert reg.trusted and reg.moved == pytest.approx((-90, 60), abs=2) and reg.ncc > 0.9
+    assert reg.phase is not None and abs(reg.phase[0] - reg.dx) <= 2 and abs(reg.phase[1] - reg.dy) <= 2
+    same = CC.register(a, a.copy())
+    assert same.trusted and same.moved == (0.0, 0.0) and same.confidence == 1.0
+
+
+def test_register_rejects_a_zero_shift_on_a_view_that_changed():
+    a = frame_at(700, 900)
+    b = with_static_band(a, frame_at(700 + 60, 900 + 120))  # the view moved; a band of it did not
+    dx, dy, conf = CC.measure_shift(a, b)
+    assert (abs(dx), abs(dy)) <= (1, 1) and conf >= CC.MIN_CONFIDENCE  # the vote alone is fooled: the old bug
+    reg = CC.register(a, b)
+    assert not reg.trusted and "differ" in reg.reason
+
+
+def test_register_rejects_a_vote_the_overlap_does_not_confirm():
+    a = frame_at(700, 900)
+    b = with_static_band(a, frame_at(700 + 60, 900 + 120), y0=700, y1=900)  # a minority band: a wrong vote
+    reg = CC.register(a, b)
+    if reg.trusted:  # whichever group wins, a trusted answer must be the real shift
+        assert reg.moved == pytest.approx((60, 120), abs=3)
+
+
+def test_register_rejects_frames_without_common_content():
+    reg = CC.register(frame_at(700, 600), CamDevice((700, 900), world=make_world(seed=99)).screenshot().image)
+    assert not reg.trusted and reg.confidence < CC.MIN_CONFIDENCE
+
+
+def test_register_with_animation_still_trusts_the_same_view_and_a_real_shift():
+    a = frame_at(700, 900, animate=True, seed=1)
+    assert CC.register(a, frame_at(700, 900, animate=True, seed=2)).trusted
+    reg = CC.register(a, frame_at(560, 1010, animate=True, seed=2))
+    assert reg.trusted and reg.moved == pytest.approx((-140, 110), abs=2)
+
+
 # ---------------------------------------------------------------- settle detection
 def test_frames_settled_same_view_with_animation():
     assert CC.frames_settled(frame_at(700, 900, animate=True, seed=1), frame_at(700, 900, animate=True, seed=2))
@@ -166,11 +238,13 @@ def test_frames_settled_is_false_while_the_view_moves(move):
 def test_go_to_corner_converges_and_knows_the_start(tmp_path, home):
     dev = CamDevice((900, 1100))
     ctx, _ = make_ctx(tmp_path, dev)
-    cam = CityCamera(ctx, max_drags=20, stamp="s")
+    cam = CityCamera(ctx, max_drags=30, stamp="s")
     cam.go_to_corner()
     assert dev.cam == [0, 0] and cam.pos == (0.0, 0.0)
     assert abs(cam.home[0] - 900) <= 12 and abs(cam.home[1] - 1100) <= 12
-    assert 3 <= cam.drags <= 9 and len(dev.swipes) == cam.drags and not dev.taps
+    assert 6 <= cam.drags <= 14 and len(dev.swipes) == cam.drags
+    assert dev.swipes[0] and max(abs(dev.swipes[0][0] - dev.swipes[0][2]), abs(dev.swipes[0][1] - dev.swipes[0][3])) <= 110
+    assert_only_safe_drags(dev)
 
 
 def test_go_to_corner_with_a_gliding_camera(tmp_path, home):
@@ -193,9 +267,20 @@ def test_a_view_that_never_rests_fails_safe(tmp_path, home):
     dev = CamDevice((900, 1100), jitter=True)
     ctx, _ = make_ctx(tmp_path, dev)
     cam = CityCamera(ctx, max_drags=20, stamp="fs")
+    with pytest.raises(CameraNotSettled):  # an unsteady view is never dragged
+        cam.go_to_corner()
+    assert cam.drags == 0 and not dev.swipes
+    assert list((tmp_path / "shots").glob("camera-fs-unsettled-*.png"))
+
+
+def test_a_view_that_starts_shaking_after_a_drag_fails_safe(tmp_path, home):
+    dev = CamDevice((900, 1100), shake_after=1)
+    ctx, _ = make_ctx(tmp_path, dev)
+    cam = CityCamera(ctx, max_drags=20, stamp="fs")
     with pytest.raises(CameraNotSettled):
         cam.go_to_corner()
     assert cam.drags == 1 and len(dev.swipes) == 1  # no further drag after the failure
+    assert not cam.exact
     assert list((tmp_path / "shots").glob("camera-fs-unsettled-*.png"))
 
 
@@ -212,10 +297,15 @@ def test_a_corner_that_is_never_reached_gives_up_at_the_step_limit(tmp_path, hom
 def test_the_drag_cap_is_respected(tmp_path, home):
     dev = CamDevice((900, 1100))
     ctx, _ = make_ctx(tmp_path, dev)
-    cam = CityCamera(ctx, max_drags=2)
+    cam = CityCamera(ctx, max_drags=6)
     with pytest.raises(DragCapReached):
         cam.go_to_corner()
-    assert len(dev.swipes) == 2
+    # the drags recovery would need are kept back: it stops while they are still there, then recovery uses them
+    assert 1 <= len(dev.swipes) < 6
+    rec = cam.recover()
+    assert rec.recovered and len(dev.swipes) <= 6
+    assert abs(dev.cam[0] - 900) <= 70 and abs(dev.cam[1] - 1100) <= 70
+    assert_only_safe_drags(dev)
 
 
 # ---------------------------------------------------------------- calibrated moves
@@ -457,36 +547,53 @@ def run_survey(tmp_path, dev, *, live=True, budget=None, **kw):
     return task, task.run(ctx), ctx
 
 
+def log_drags_ok(tmp_path):
+    log = json.loads(next((tmp_path / "shots").glob("camera-*.json")).read_text())
+    return bool(log["drags"]) and all(d["verdict"] in ("ok", "overshoot") for d in log["drags"])
+
+
 def test_survey_sweeps_saves_shots_and_returns_without_a_single_tap(tmp_path, home):
-    world = make_world(w=720 + 700, h=1280 + 900, seed=11)
-    dev = CamDevice((420, 300), world=world)
+    world = make_world(w=720 + 450, h=1280 + 400, seed=11)
+    dev = CamDevice((300, 150), world=world)
     task, res, ctx = run_survey(tmp_path, dev)
     assert res.status == "ok", res.notes
     assert dev.taps == [] and dev.holds == [] and dev.backs == 0 and len(dev.swipes) >= 6
     assert len(dev.swipes) <= 28
-    shots = sorted((tmp_path / "shots").glob("camera-*.png"))
+    assert_only_safe_drags(dev)
+    assert log_drags_ok(tmp_path)
+    shots = sorted((tmp_path / "shots").glob("camera-*-[0-9][0-9]-*.png"))  # the stops (not the d<N> debug frames)
     log = json.loads(next((tmp_path / "shots").glob("camera-*.json")).read_text())
     assert len(shots) == len(log["steps"]) >= 4
     assert [s["label"] for s in log["steps"]][:2] == ["home", "corner"]
-    assert abs(log["home_offset"][0] - 420) <= 15 and abs(log["home_offset"][1] - 300) <= 15
+    assert abs(log["home_offset"][0] - 300) <= 15 and abs(log["home_offset"][1] - 150) <= 15
     assert cv2.imread(str(shots[0])).shape == (1280, 720, 3)
     assert log["stopped"].startswith("bottom edge")  # the whole small town was covered
     # the sweep reached the far edges, and the camera came back to about where it started
     xs = [s["offset"][0] for s in log["steps"][1:]]
-    assert max(xs) >= 700 - 40
-    assert abs(dev.cam[0] - 420) <= 60 and abs(dev.cam[1] - 300) <= 60
+    assert max(xs) >= 450 - 40
+    assert abs(dev.cam[0] - 300) <= 60 and abs(dev.cam[1] - 150) <= 60
     assert ctx.state.city_camera_survey_last == T0
     assert res.next_due == T0 + timedelta(hours=24)
 
 
 def test_survey_respects_the_drag_cap_and_still_gets_back(tmp_path, home):
-    dev = CamDevice((900, 1100))
-    task, res, ctx = run_survey(tmp_path, dev, max_drags=14)
+    world = make_world(w=720 + 700, h=1280 + 900, seed=11)
+    dev = CamDevice((420, 300), world=world)
+    task, res, ctx = run_survey(tmp_path, dev, max_drags=16)
     assert res.status == "ok", res.notes
-    assert len(dev.swipes) <= 14 and not dev.taps
-    assert abs(dev.cam[0] - 900) <= 120 and abs(dev.cam[1] - 1100) <= 120
+    assert len(dev.swipes) <= 16 and not dev.taps
+    assert abs(dev.cam[0] - 420) <= 70 and abs(dev.cam[1] - 300) <= 70
     log = json.loads(next((tmp_path / "shots").glob("camera-*.json")).read_text())
     assert "drag cap" in log["stopped"]
+
+
+def test_survey_that_cannot_reach_the_corner_within_its_cap_recovers_and_skips(tmp_path, home):
+    dev = CamDevice((900, 1100))
+    task, res, ctx = run_survey(tmp_path, dev, max_drags=14)
+    assert res.status == "skipped" and "drag cap" in res.notes and "camera recovered" in res.notes
+    assert len(dev.swipes) <= 14
+    assert abs(dev.cam[0] - 900) <= 70 and abs(dev.cam[1] - 1100) <= 70
+    assert_only_safe_drags(dev)
 
 
 def test_survey_keeps_swipes_for_other_tasks(tmp_path, home):
@@ -502,11 +609,20 @@ def test_survey_dry_run_stops_at_the_first_drag_and_does_not_set_last(tmp_path, 
     assert not dev.swipes and not dev.taps and ctx.state.city_camera_survey_last is None
 
 
+def test_survey_whose_view_shakes_after_the_first_drag_cannot_be_checked_and_fails(tmp_path, home):
+    dev = CamDevice((900, 1100), shake_after=1)
+    task, res, ctx = run_survey(tmp_path, dev)
+    # the view shakes for ever: the camera cannot be checked back at the start, so this is a red failure
+    assert res.status == "failed" and "camera lost" in res.notes and "rest" in res.notes
+    assert len(dev.swipes) <= 3 and not dev.taps
+    assert_only_safe_drags(dev)
+
+
 def test_survey_that_never_settles_skips_cleanly(tmp_path, home):
     dev = CamDevice((900, 1100), jitter=True)
     task, res, ctx = run_survey(tmp_path, dev)
-    assert res.status == "skipped" and "rest" in res.notes
-    assert len(dev.swipes) == 1 and not dev.taps
+    assert res.status == "skipped" and "rest" in res.notes  # nothing was dragged: the camera is where it was
+    assert not dev.swipes and not dev.taps
     assert list((tmp_path / "shots").glob("camera-*-unsettled-*.png"))
     assert ctx.state.city_camera_survey_last == T0  # waits the full interval, no retry storm
 
@@ -534,6 +650,171 @@ def test_next_due_is_now_until_it_has_run():
     assert task.next_due(st, T0) == T0 + timedelta(hours=24)
 
 
+
+# ---------------------------------------------------------------- the first live run's failure modes
+def test_a_delayed_game_response_is_not_read_as_no_movement(tmp_path, home):
+    """The game applies the drag a few frames late: the 'after' frame must not be taken as the answer while it
+    still looks like the 'before' one."""
+    dev = CamDevice((500, 500), lag=3)
+    ctx, _ = make_ctx(tmp_path, dev)
+    cam = CityCamera(ctx, stamp="lag")
+    cam.look()
+    moved, _ = cam.drag(-100, -100, "t")
+    assert moved == pytest.approx((-85, -85), abs=3), moved
+    assert cam.events[0]["frames"] >= CC.START_WAIT_FRAMES
+
+
+def test_a_very_late_response_is_measured_before_the_next_drag(tmp_path, home):
+    """Longer than the start wait: the first drag reads as 'no movement'; the next drag starts from a FRESH frame,
+    sees the view has moved on its own and adds that movement instead of mixing it into the next measurement."""
+    dev = CamDevice((500, 500), lag=CC.START_WAIT_FRAMES + 4)
+    ctx, _ = make_ctx(tmp_path, dev)
+    cam = CityCamera(ctx, stamp="late")
+    cam.look()
+    cam.drag(-100, -100, "t")
+    dev._queued = dev._queued or None
+    for _ in range(3):  # the view arrives on its own while the camera is idle
+        dev.screenshot()
+    cam.drag(-100, -100, "t")
+    assert cam.events[1].get("drift_before"), cam.events[1]
+    assert cam.net == pytest.approx([-170, -170], abs=6) or abs(cam.net[0] - (dev.cam[0] - 500)) <= 6
+
+
+def test_a_late_glide_is_added_to_the_position_not_lost(tmp_path, home):
+    dev = CamDevice((900, 1100))
+    ctx, _ = make_ctx(tmp_path, dev)
+    cam = CityCamera(ctx, stamp="gl")
+    cam.look()
+    cam.drag(-100, -100, "t")
+    dev.cam[0], dev.cam[1] = dev.cam[0] - 150, dev.cam[1] - 90  # the view slides on after the rest
+    cam.drag(-100, -100, "t")
+    assert cam.events[1]["drift_before"]["trusted"]
+    assert abs(cam.net[0] - (dev.cam[0] - 900)) <= 6 and abs(cam.net[1] - (dev.cam[1] - 1100)) <= 6
+
+
+def test_an_overshooting_drag_stops_the_run_and_recovery_reverses_it(tmp_path, home):
+    dev = CamDevice((900, 1100), jump={3: (-250, 0)})  # the third drag glides far beyond what was commanded
+    ctx, _ = make_ctx(tmp_path, dev)
+    cam = CityCamera(ctx, max_drags=30, stamp="os")
+    with pytest.raises(CameraOvershoot):
+        cam.go_to_corner()
+    assert cam.drags == 3 and len(dev.swipes) == 3  # stopped at once: no run-away toward the corner
+    assert cam.exact and abs(cam.net[0] - (dev.cam[0] - 900)) <= 6  # a measured position, not a guess
+    rec = cam.recover()
+    assert rec.recovered and rec.verified, rec
+    assert abs(dev.cam[0] - 900) <= 70 and abs(dev.cam[1] - 1100) <= 70
+    assert len(dev.swipes) <= 30
+    assert_only_safe_drags(dev)
+
+
+def test_the_first_calibration_drag_is_small_and_an_extreme_glide_is_caught_there(tmp_path, home):
+    dev = CamDevice((900, 1100), fling=4.0)  # a glide of four times the finger travel
+    ctx, _ = make_ctx(tmp_path, dev)
+    cam = CityCamera(ctx, max_drags=30, stamp="fl")
+    with pytest.raises(CameraOvershoot):
+        cam.go_to_corner()
+    assert cam.drags == 1
+    first = dev.swipes[0]
+    assert max(abs(first[0] - first[2]), abs(first[1] - first[3])) <= CC.CALIB_PX + 2 * R.CITY_PAN_JITTER
+    rec = cam.recover()
+    assert rec.recovered, rec
+    assert abs(dev.cam[0] - 900) <= 70 and abs(dev.cam[1] - 1100) <= 70
+    assert_only_safe_drags(dev)
+
+
+def test_a_lost_drag_after_the_corner_is_recovered_by_way_of_the_corner(tmp_path, home, monkeypatch):
+    dev = CamDevice((900, 1100))
+    ctx, _ = make_ctx(tmp_path, dev)
+    cam = CityCamera(ctx, max_drags=30, stamp="lc")
+    cam.go_to_corner()
+    assert dev.cam == [0, 0]
+    dev.jump = {len(dev.swipes) + 1: (1080, 0)}  # a drag carries the view out of overlap with every known frame
+    with pytest.raises(CameraLost):
+        cam.drag(200, 200, "t")
+    assert not cam.exact
+    monkeypatch.setattr(CityCamera, "_locate", lambda self, frame: None)  # and nothing on screen is recognised
+    rec = cam.recover()
+    assert rec.recovered, rec
+    assert "corner" in "".join(e["reason"] for e in cam.events if e["recovery"])
+    assert abs(dev.cam[0] - 900) <= 70 and abs(dev.cam[1] - 1100) <= 70
+    assert len(dev.swipes) <= 30
+    assert_only_safe_drags(dev)
+
+
+def test_the_survey_reports_failed_camera_lost_when_it_cannot_recover(tmp_path, home, caplog, monkeypatch):
+    # lost on the 3rd drag, before the corner was ever reached: the start view's offset is unknown, and nothing
+    # on screen is recognised
+    monkeypatch.setattr(CityCamera, "_locate", lambda self, frame: None)
+    dev = CamDevice((900, 1100), jump={3: (1080, 1300)})
+    with caplog.at_level(logging.WARNING):
+        task, res, ctx = run_survey(tmp_path, dev)
+    assert res.status == "failed" and res.notes.startswith("camera lost"), res
+    assert any(r.levelno == logging.ERROR and "CAMERA LOST" in r.getMessage() for r in caplog.records)
+    assert not dev.taps and len(dev.swipes) <= 28
+    assert ctx.state.city_camera_survey_last == T0  # waits the full interval: no retry storm
+    assert res.next_due == T0 + timedelta(hours=24)
+    assert_only_safe_drags(dev)
+    log = json.loads(next((tmp_path / "shots").glob("camera-*.json")).read_text())
+    assert log["recovery"]["recovered"] is False and any(d["verdict"] == "lost" for d in log["drags"])
+
+
+def test_survey_that_is_lost_but_recovers_stays_skipped(tmp_path, home):
+    world = make_world(w=720 + 700, h=1280 + 900, seed=11)
+    dev = CamDevice((420, 300), world=world)
+    probe = {}
+    # a drag far out of overlap on the 8th swipe (after the corner is known)
+    dev.jump = {8: (650, 800)}
+    task, res, ctx = run_survey(tmp_path, dev)
+    assert res.status == "skipped" and "camera recovered" in res.notes, res
+    assert abs(dev.cam[0] - 420) <= 70 and abs(dev.cam[1] - 300) <= 70
+    assert len(dev.swipes) <= 28 and not dev.taps
+    assert_only_safe_drags(dev)
+
+
+def test_every_drag_keeps_its_frames_and_json(tmp_path, home):
+    world = make_world(w=720 + 700, h=1280 + 900, seed=11)
+    dev = CamDevice((420, 300), world=world)
+    task, res, ctx = run_survey(tmp_path, dev, debug_frames=5)
+    shots = tmp_path / "shots"
+    stamp = T0.strftime("%Y%m%d-%H%M%S")
+    log = json.loads((shots / f"camera-{stamp}.json").read_text())
+    assert (shots / f"camera-{stamp}-d01-before.png").is_file()
+    for i in range(1, 6):
+        assert (shots / f"camera-{stamp}-d{i:02d}-after.png").is_file()
+    assert not (shots / f"camera-{stamp}-d06-after.png").exists()  # only the first N drags
+    assert cv2.imread(str(shots / f"camera-{stamp}-d01-after.png")).shape == (1280, 720, 3)
+    d = log["drags"][0]
+    assert {"index", "commanded", "moved", "confidence", "ncc", "differing", "phase", "verdict", "net",
+            "before", "after", "frames"} <= set(d)
+    assert d["before"].endswith("d01-before.png") and d["after"].endswith("d01-after.png")
+    assert log["drags"][1]["before"] == d["after"]  # the before frame of a drag is the after frame of the previous
+
+
+def test_debug_frames_config():
+    assert config_from_dict({}).tasks.city_camera_survey.debug_frames == 40
+    with pytest.raises(ConfigError):
+        config_from_dict({"tasks": {"city_camera_survey": {"debug_frames": 201}}})
+
+
+def test_recover_with_nothing_dragged_does_nothing(tmp_path, home):
+    dev = CamDevice((500, 500))
+    ctx, _ = make_ctx(tmp_path, dev)
+    rec = CityCamera(ctx).recover()
+    assert rec.recovered and not dev.swipes
+
+
+def test_recover_fails_loudly_when_the_screen_is_not_the_city(tmp_path, home):
+    dev = CamDevice((900, 1100))
+    ctx, _ = make_ctx(tmp_path, dev)
+    cam = CityCamera(ctx, max_drags=30)
+    cam.look()
+    cam.drag(-200, -200, "t")
+    home["screen"] = Screen.UPGRADE
+    rec = cam.recover()
+    assert not rec.recovered and "NotHome" in rec.message
+    assert len(dev.swipes) == 1  # nothing was sent off the city
+
+
 # ---------------------------------------------------------------- real captures
 def real(name):
     return cv2.imread(str(require_fixture(FIX / f"{name}_native.png")))
@@ -545,6 +826,8 @@ def test_real_same_view_is_settled_and_unmoved():
         dx, dy, conf = CC.measure_shift(x, y)
         assert (abs(dx), abs(dy)) <= (1, 1) and conf >= 0.8
         assert CC.frames_settled(x, y)
+        reg = CC.register(x, y)  # animation (units, smoke) must not make a genuine "did not move" untrusted
+        assert reg.trusted and reg.moved == pytest.approx((0, 0), abs=1) and reg.ncc >= CC.ZERO_SHIFT_NCC, reg
 
 
 def test_real_different_views_are_not_settled():
@@ -563,6 +846,40 @@ def test_real_city_frame_registers_a_known_translation(move):
     assert abs(dx - move[0]) <= 2 and abs(dy - move[1]) <= 2 and conf >= CC.MIN_CONFIDENCE, (dx, dy, conf)
     bx, by, _ = CC.measure_shift(b, a)
     assert abs(bx + move[0]) <= 2 and abs(by + move[1]) <= 2
+
+
+def test_real_first_live_run_pair_is_lost_not_zero():
+    """The first live run: the start view and the view after four drags (neutral names; the captures are private)."""
+    start, lost = real("camera_run_start"), real("camera_run_lost")
+    reg = CC.register(start, lost)
+    assert not reg.trusted and reg.confidence < CC.MIN_CONFIDENCE and reg.differing > 0.3
+    assert CC.measure_shift(start, lost)[2] == 0.0 and not CC.frames_settled(start, lost)
+
+
+@pytest.mark.parametrize("a,b", [("inf_1", "inf_2"), ("inf_1", "city_intel_bubble"), ("inf_2", "city_storehouse_bubble"),
+                                 ("city_intel_bubble", "city_storehouse_bubble"), ("camera_run_start", "inf_1")])
+def test_real_views_that_differ_are_never_trusted(a, b):
+    assert not CC.register(real(a), real(b)).trusted
+
+
+@pytest.mark.parametrize("move", [(30, 50), (-120, 200), (150, -230), (-200, -120), (10, 10)])
+def test_real_frame_with_a_static_band_and_a_moved_view(move):
+    """A real city frame moved by a known amount with the HUD kept in place registers right; the same frame with a
+    band of it left unmoved (static content the vote may latch onto) is never read as a zero shift."""
+    a = real("inf_1")
+    m = np.float32([[1, 0, move[0]], [0, 1, move[1]]])
+    moved = cv2.warpAffine(a, m, (720, 1280), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    reg = CC.register(a, moved)
+    assert reg.trusted and abs(reg.dx - move[0]) <= 2 and abs(reg.dy - move[1]) <= 2
+    banded = with_static_band_real(a, moved)
+    reg2 = CC.register(a, banded)
+    assert not (reg2.trusted and abs(reg2.dx) <= 1.5 and abs(reg2.dy) <= 1.5), reg2
+
+
+def with_static_band_real(a, b):
+    out = b.copy()
+    out[240:720, :600] = a[240:720, :600]
+    return out
 
 
 # ---------------------------------------------------------------- tools/city_offsets.py
