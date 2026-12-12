@@ -73,6 +73,9 @@ tasks:
   rewards_quests: {enabled: true, interval_hours: 24, max_claims_per_day: 12}
   rewards_intel: {enabled: true, interval_hours: 24, max_claims_per_day: 5}
   rewards_storehouse: {enabled: false, interval_hours: 24, max_claims_per_day: 5}
+  # alliance_help (the User, 2026-12-12): taps Help All on the Alliance Help screen. OFF: it has never
+  # run on the real game, so it stays off until the User approves switching it on.
+  alliance_help: {enabled: false, interval_hours: 3, max_claims_per_day: 6}
 
 reconnect:                         # "account logged in on another device" screen
   wait_minutes: 5                  # first sight: screenshot + ALERT, no tap; tap Reconnect after this

@@ -204,7 +204,10 @@ def ensure_home(ctx: Context) -> Frame:
             raise GaveUp("disconnected screen")
         elif screen == Screen.WORLD_MAP:  # never BACK on the map (may open an exit dialog)
             tap(ctx, screens.find_world_town_button(frame), "return from world map to city")
-        elif screen in (Screen.BUILDING_INFO, Screen.BUILDING_MENU, Screen.REWARD_POPUP):
+        elif screen in (Screen.BUILDING_INFO, Screen.BUILDING_MENU, Screen.REWARD_POPUP,
+                        Screen.ALLIANCE_HELP):
+            # ALLIANCE_HELP: Android BACK only, never the top-right X, the banner's "View" (a purchase
+            # upsell) or Help All
             # REWARD_POPUP: "Tap anywhere to exit" has no button; Android BACK, never a tap on the
             # popup (which could land on whatever the popup covers)
             # no close button: Android BACK, bounded like UNKNOWN

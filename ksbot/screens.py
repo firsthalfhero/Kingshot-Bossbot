@@ -44,6 +44,7 @@ class Screen(Enum):
     GET_MORE = "get_more"
     REPLENISH_CONFIRM = "replenish_confirm"  # "Replenish All Resources" Cancel/Confirm dialog
     ALLIANCE = "alliance"
+    ALLIANCE_HELP = "alliance_help"  # the Alliance menu's Help screen: member requests, Help All
     WAR = "war"
     AUTO_JOIN = "auto_join"
     BUILDING_INFO = "building_info"
@@ -236,6 +237,15 @@ def parse_war_auto_join(frame: Frame) -> WarAutoJoin:
     return WarAutoJoin("off", None, button)
 
 
+def find_alliance_help_tile(frame: Frame) -> Target | None:
+    """The "Help" tile of the Alliance screen's menu grid (bottom right, handshake icon). Read from
+    its OCR label; the box hugs the label so the red badge and the icon stay outside the tap box.
+    Only offered on the Alliance screen itself (alliance_help is the only task that taps it)."""
+    if identify(frame) != Screen.ALLIANCE:
+        return None
+    return _label_target(frame, R.HELP_TILE_SEARCH, r"^help$", "alliance_help_tile", (10, 6, 10, 6))
+
+
 def find_back_arrow(frame: Frame) -> Target | None:
     return _template_target(frame, ocr(frame.image), "back_arrow", R.BACK_ARROW_SEARCH,
                             "back_arrow")
@@ -415,6 +425,10 @@ def identify(frame: Frame) -> Screen:
     war_tabs = {t.compact for t in find_text(tokens, r"^(rally|solo|events)$", R.WAR_TABS_ROW)}
     if war_tabs and (_has(tokens, r"^war$", R.HEADER_BAND) or len(war_tabs) == 3):
         return Screen.WAR  # all three tabs also suffice when the title is covered
+
+    if (_has(tokens, r"^help$", R.ALLIANCE_HELP_TITLE)
+            and _has(tokens, r"today\W?s?alliancetokenrewards")):
+        return Screen.ALLIANCE_HELP
 
     if _has(tokens, r"^alliance$", R.HEADER_BAND) and len(
             find_text(tokens, _ALLIANCE_TILES)) >= 2:
@@ -2095,3 +2109,42 @@ def furniture_upgrade_seconds(frame: Frame) -> int | None:
         if m:
             return int(m.group(1)) * (60 if m.group(2) == "m" else 1)
     return None
+
+
+# ------------------------------------------------------------- Alliance Help
+
+
+@dataclass(frozen=True)
+class AllianceHelp:
+    state: str  # "requests" (Help All is offered) | "empty" ("No help requests") | "unknown"
+    rows: int  # "Help me ..." request lines counted (never their text or the player names)
+    # The teal "Help All" button: kind "button", name "Help All". Only when the text reads exactly
+    # "Help All", the body is teal and the empty state is not showing. There is NEVER a target for the
+    # yellow banner's "View" (a purchase upsell) or the top-right X: this parser does not produce them.
+    help_all: Target | None
+
+
+_HELP_ALL_MIN_TEAL = 0.5
+
+
+def parse_alliance_help(frame: Frame) -> AllianceHelp | None:
+    """Read the Alliance Help screen; None when the frame is not that screen."""
+    tokens = ocr(frame.image)
+    if (not _has(tokens, r"^help$", R.ALLIANCE_HELP_TITLE)
+            or not _has(tokens, r"today\W?s?alliancetokenrewards")):
+        return None
+    rows = len(find_text(tokens, r"^helpme", R.ALLIANCE_HELP_ROWS))
+    if _has(tokens, r"nohelprequests"):
+        return AllianceHelp("empty", 0, None)
+    seed = _first(tokens, r"^helpall$", R.ALLIANCE_HELP_BUTTON)
+    if seed is None:
+        return AllianceHelp("unknown", rows, None)
+    body = button_body(frame.image, seed.box)
+    if any(t is not seed and boxes_overlap(t.box, body) for t in tokens):
+        return AllianceHelp("unknown", rows, None)  # anything else inside the button: not tapped
+    x, y, w, h = body
+    hsv = cv2.cvtColor(frame.image[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
+    teal = (hsv[..., 0] >= 75) & (hsv[..., 0] <= 100) & (hsv[..., 1] > 90) & (hsv[..., 2] > 100)
+    if hsv.size == 0 or float(teal.mean()) < _HELP_ALL_MIN_TEAL:
+        return AllianceHelp("unknown", rows, None)
+    return AllianceHelp("requests", rows, _target(frame, "button", "Help All", body, tokens, seed.score))
