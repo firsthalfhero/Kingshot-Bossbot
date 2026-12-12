@@ -247,6 +247,10 @@ class Collector:
     def collect(self, run: Run) -> None:  # pragma: no cover - abstract
         raise NotImplementedError
 
+    def make_gate(self, gate):
+        """The collector's own wrapper around the TapGate (a subclass may allow more, never the base's refusals)."""
+        return CollectorGate(gate, self.NAV, self.BUTTONS, self.LEAVE)
+
     @staticmethod
     def _home(ctx: Context) -> None:
         try:
@@ -265,7 +269,7 @@ class Collector:
             notes = f"waiting: private template {', '.join(missing)} not cut"
             ctx.log.info("%s: %s", self.name, notes)
             return TaskResult("skipped", due, notes)
-        gate = CollectorGate(ctx.gate, self.NAV, self.BUTTONS, self.LEAVE) if ctx.gate is not None else None
+        gate = self.make_gate(ctx.gate) if ctx.gate is not None else None
         sctx = dataclasses.replace(ctx, gate=gate)
         run = Run(self, sctx, ctx.now().strftime("%Y%m%d-%H%M%S"))
         now = ctx.now()

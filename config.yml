@@ -80,6 +80,12 @@ tasks:
   # alliance_help (the User, 2026-12-12): taps Help All on the Alliance Help screen. OFF: it has never
   # run on the real game, so it stays off until the User approves switching it on.
   alliance_help: {enabled: false, interval_hours: 3, max_claims_per_day: 6}
+  # infirmary: heals injured troops when the green "+" bubble shows (docs/INFIRMARY.md). OFF: it has never run
+  # on the real game, so it stays off until the User approves switching it on. max_claims_per_day = Heals
+  # per UTC day. A heal needs, for every resource, stock left >= resource_floor and cost <= max_cost_share of
+  # the stock (never starve troop training). use_camera needs a calibrated "infirmary" offset (private/
+  # city_offsets.yml). ask_help = tap the handshake bubble after Heal: PROPOSED, needs the User's approval.
+  infirmary: {enabled: false, interval_hours: 3, max_claims_per_day: 4, resource_floor: 10000, max_cost_share: 0.10, use_camera: true, ask_help: false}
 
 reconnect:                         # "account logged in on another device" screen
   wait_minutes: 5                  # first sight: screenshot + ALERT, no tap; tap Reconnect after this

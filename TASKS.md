@@ -53,7 +53,7 @@ rewards, so a second account becomes possible. Gems are never spent by the bot.
       Watchtower bubble, Storehouse). Look-first: the module and the survey task are in; the survey is ON since 2026-12-12 (the User approved).
       After it runs, its captures (`logs/shots/camera-<stamp>*.png` and `.json`) are turned into private offsets with
       `tools/city_offsets.py` (`docs/CITY_CAMERA.md`, "Turning a survey into private offsets"); then the infirmary / storehouse / intel tasks use them.
-- [ ] Heal troops in the infirmary (code exists, #15: confirm it runs live and enable it).
+- [ ] Heal troops in the infirmary (code exists, #15: confirm it runs live and enable it). Scheduled task `infirmary` (`docs/INFIRMARY.md`) is in, OFF; waits on the User's approval of its proposed allowlist / gem-guard entries.
 - [ ] Daily missions that need action (kill X, gather Y): needs the world map and the stamina rule (STA-001).
 - [ ] Daily intel missions (kill specific monsters).
 - [ ] Hero shards and other goals the User cares about: list them here.

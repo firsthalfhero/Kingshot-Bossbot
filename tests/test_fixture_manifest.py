@@ -24,6 +24,7 @@ def _names() -> set[str]:
     import test_building_at_camera as bc
     import test_furniture as fu
     import test_hand_dismiss as hd
+    import test_infirmary_task as inf_task
     import test_integration_training as it
     import test_observe as ob
     import test_tech_screens as ts
@@ -31,14 +32,15 @@ def _names() -> set[str]:
 
     names: set[str] = set()
     for table in (tr.PREVIOUS_IDENTIFY, tr.NATIVE, hd.WITH_HAND, hd.HAND_NOT_DETECTED, hd.HANDLED, ts.NATIVE,
-                  ts.ALL_OTHER_IMAGES, ah.NATIVE, hd.NO_HAND, bc.BUBBLES, fu.HOUSES, ob.FRAMES, it.HAPPY):
+                  ts.ALL_OTHER_IMAGES, ah.NATIVE, inf_task.NATIVE, hd.NO_HAND, bc.BUBBLES, fu.HOUSES, ob.FRAMES, it.HAPPY):
         for item in table:
             names.add(Path(str(item)).stem)
     return names
 
 
 def _find(name: str) -> Path | None:
-    for hit in FIX.rglob(f"{name}.*"):
+    # the private captures (alliance_help_*, inf_*) may live in private/fixtures instead of tests/fixtures
+    for hit in [*FIX.rglob(f"{name}.*"), *(REPO / "private" / "fixtures").glob(f"{name}.*")]:
         if hit.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"):
             return hit
     return None

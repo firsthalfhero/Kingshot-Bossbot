@@ -160,6 +160,10 @@ QUEST_TABS_ROW: Box = (0, 560, 720, 720)  # the Growth / Daily tabs under the wi
 QUEST_POINTS_AREA: Box = (0, 250, 720, 500)  # activity-point bar, its chests and thresholds (guess)
 RECRUIT_TITLE: Box = (0, 0, 720, 260)  # title band of the hero recruit screen (guess: no capture)
 STOREHOUSE_BUBBLE_SEARCH: Box = (0, 150, 720, 900)  # chest bubble over the Storehouse (the camera moves)
+# Infirmary bubbles (green "+" = injured troops waiting; handshake = ask alliance help while healing). Same
+# band as the other city bubbles: above the bottom bar, whose own Alliance handshake badge sits below y=1050.
+INFIRMARY_BUBBLE_SEARCH: Box = (0, 150, 720, 900)
+TOAST_AREA: Box = (0, 150, 720, 600)  # toasts such as "211 Soldiers healed!" float over the town
 REWARD_TITLE: Box = (150, 200, 420, 220)  # "Rewards" ribbon of the reward popup
 PANEL_DAILY_AREA: Box = (0, 290, 450, 580)  # the Daily tab's rows inside the open side panel
 
