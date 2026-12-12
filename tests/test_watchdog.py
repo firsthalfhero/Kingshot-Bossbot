@@ -220,3 +220,101 @@ def test_the_alert_goes_through_the_supervisors_notify(monkeypatch, code, sent):
     monkeypatch.setattr(supervisor.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or Done())
     assert watchdog.send_alert("The supervisor looks hung") is sent
     assert calls[0][0][0] == "ssh" and calls[0][1]["timeout"] < 120  # inside the task's 2 minute limit
+
+
+# ---- silent-stop evidence and the bot's own heartbeat
+
+def _bot_beat(root, minutes_ago, phase="sleeping until 17:30:32"):
+    from ksbot import heartbeat
+    heartbeat.write(root, phase, now=dt.datetime.now() - dt.timedelta(minutes=minutes_ago))
+
+
+def test_a_dead_supervisor_leaves_one_evidence_line_before_the_start(run):
+    root, launches, _ = run
+    (root / "logs").mkdir()
+    (root / "logs" / "supervisor.log").write_text(
+        "2026-12-07 13:48:30 start pid 10 parent pid 9\n"
+        "2026-12-07 13:48:31 bot started pid 11\n", encoding="utf-8")
+    (root / "logs" / "ksbot.log").write_text(
+        "2026-12-07 17:17:46,100 INFO    ksbot.runner: next wake at 17:30:32\n", encoding="utf-8")
+    _bot_beat(root, 90)
+    assert watchdog.main() == 0 and len(launches) == 1
+    log = log_text(root)
+    assert log.count("supervisor was not running") == 1
+    assert "silent stop" in log and "last ksbot.log line 2026-12-07 17:17:46" in log
+    assert "sleeping until 17:30:32" in log and "STOP absent" in log and "PAUSED absent" in log
+    assert log.index("supervisor was not running") < log.index("started the supervisor")
+
+
+def test_a_clean_ending_is_labelled_clean(run):
+    root, _, _ = run
+    (root / "logs").mkdir()
+    (root / "logs" / "supervisor.log").write_text(
+        "2026-12-07 13:48:30 start pid 10 parent pid 9\n"
+        "2026-12-07 17:00:00 ending: the bot exited; no auto-restart (exit code 0)\n"
+        "2026-12-07 17:05:00 refused: another supervisor is already running (pid 5)\n", encoding="utf-8")
+    watchdog.main()
+    assert "ended cleanly" in log_text(root) and "silent stop" not in log_text(root)
+
+
+def test_evidence_with_no_logs_at_all_says_none_and_unknown(run):
+    root, launches, _ = run
+    watchdog.main()
+    log = log_text(root)
+    assert "last bot heartbeat none" in log and "last ksbot.log line none" in log and "unknown" in log
+    assert len(launches) == 1
+
+
+def test_a_failing_evidence_line_does_not_block_the_start(run, monkeypatch):
+    root, launches, _ = run
+    monkeypatch.setattr(watchdog, "evidence_line", lambda r: 1 / 0)
+    assert watchdog.main() == 0 and len(launches) == 1
+    assert "could not gather the evidence line" in log_text(root)
+
+
+def test_no_evidence_line_while_the_supervisor_runs(run, monkeypatch):
+    root, launches, _ = run
+    monkeypatch.setattr(watchdog, "supervisor_running", lambda r: True)
+    watchdog.main()
+    assert not launches and not (root / "logs" / "watchdog.log").exists()
+
+
+def test_a_stale_bot_heartbeat_is_reported_once_on_the_second_sighting(run, monkeypatch):
+    root, launches, alerts = run
+    monkeypatch.setattr(watchdog, "supervisor_running", lambda r: True)
+    _bot_beat(root, 45)
+    watchdog.main()
+    assert not alerts and "the bot's heartbeat is stale" in log_text(root)
+    for _ in range(3):
+        watchdog.main()
+    assert len(alerts) == 1 and not launches
+    assert "bot looks hung or stopped silently" in alerts[0] and "nothing was killed" in alerts[0]
+    assert alerts[0].startswith("For the User only (agents must not kill processes")
+    assert re.fullmatch(r"[A-Za-z0-9 .,:;()/%+=_-]+", alerts[0])
+    _bot_beat(root, 0)  # it came back
+    watchdog.main()
+    _bot_beat(root, 50)  # and stopped again: a new report after two sightings
+    watchdog.main()
+    watchdog.main()
+    assert len(alerts) == 2
+
+
+@pytest.mark.parametrize("beat_minutes, running, paused", [(5, True, False), (None, True, False),
+                                                           (60, False, False), (60, True, True)])
+def test_no_bot_hang_report_without_the_conditions(run, monkeypatch, beat_minutes, running, paused):
+    root, _, alerts = run
+    monkeypatch.setattr(watchdog, "supervisor_running", lambda r: running)
+    if beat_minutes is not None:
+        _bot_beat(root, beat_minutes)
+    if paused:
+        control.set_paused(root, True)
+    watchdog.main()
+    watchdog.main()
+    assert not alerts
+
+
+def test_a_broken_bot_hang_check_does_not_block_the_start(run, monkeypatch):
+    root, launches, _ = run
+    monkeypatch.setattr(watchdog, "check_bot_hung", lambda *a: 1 / 0)
+    assert watchdog.main() == 0 and len(launches) == 1
+    assert "hang check failed (<lambda>)" in log_text(root)

@@ -515,3 +515,25 @@ def test_not_home_retries_back_off_5_10_20_30_and_reset_once_home(tmp_path, monk
     state["fail"] = True
     a.due = T0
     assert int((r.run_cycle().at - T0).total_seconds() // 60) == 5  # starts again from the short wait
+
+
+# ---- the bot's heartbeat (ksbot/heartbeat.py) --------------------------
+def test_the_runner_beats_while_working_and_while_sleeping(tmp_path):
+    from ksbot import heartbeat
+    r, clock, _, _ = make(tmp_path, tasks=[FakeTask("construction", due=None)], live=True)
+    phases = []
+    r.tasks[0].run = lambda ctx: phases.append(heartbeat.read(tmp_path).phase) or TaskResult("ok", None)
+    r.run_cycle()
+    assert phases == ["running task construction"]
+    r._sleep_until(compute_wake(clock.now(), [("x", clock.now() + timedelta(minutes=10))], r.config, random.Random(1)))
+    assert heartbeat.read(tmp_path).phase.startswith("sleeping until ")
+
+
+def test_a_heartbeat_that_cannot_be_written_does_not_affect_the_runner(tmp_path, monkeypatch):
+    from ksbot import heartbeat
+    monkeypatch.setattr(heartbeat, "path", lambda root: 1 / 0)
+    r, clock, _, _ = make(tmp_path, tasks=[FakeTask("construction", due=None)], live=True)
+    r.run_cycle()
+    assert r.tasks[0].runs == 1
+    assert r._sleep_until(compute_wake(clock.now(), [("x", clock.now() + timedelta(minutes=1))], r.config,
+                                       random.Random(1))) is True

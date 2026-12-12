@@ -471,3 +471,43 @@ def test_genuine_silence_without_an_announced_sleep_still_alarms(tmp_path):
     lines = [f"{t0.strftime('%Y-%m-%d %H:%M:%S')},000 INFO    ksbot.runner: cycle start"]
     h = _health_for_log(tmp_path, lines, t0 + timedelta(minutes=46))
     assert any("no log activity" in f["text"] for f in h["flags"])
+
+
+# ---- the bot's heartbeat flag
+
+def _health_for_heartbeat(tmp_path, beat_age_minutes, procs=None, write=True):
+    from ksbot import heartbeat
+    now = datetime(2026, 12, 7, 17, 40, 0).astimezone()
+    cfg = config_from_dict({}, root=tmp_path)
+    if write:
+        heartbeat.write(tmp_path, "sleeping until 17:30:32", now=now - timedelta(minutes=beat_age_minutes))
+    st = State()
+    st.queue_end = {"0": now + timedelta(hours=1), "1": now + timedelta(hours=1)}
+    log = C.log_report([f"{now.strftime('%Y-%m-%d %H:%M:%S')},000 INFO    ksbot.runner: cycle start"], now)
+    base = {"problems": [], "roles": {"supervisor": [{"pid": 1}], "bot": [{"pid": 2}]}, "paused": False}
+    return C.health_report(cfg, st, procs or base, log, now, None, None)
+
+
+def test_a_stale_bot_heartbeat_with_a_running_supervisor_is_a_red_flag(tmp_path):
+    h = _health_for_heartbeat(tmp_path, 25)
+    flag = next(f for f in h["flags"] if "heartbeat" in f["text"])
+    assert flag["sev"] == "red" and h["level"] == "red"
+    assert "25 min" in flag["text"] and "may be hung or stopped silently" in flag["text"]
+    assert any("bot heartbeat" in i for i in h["info"])
+
+
+def test_a_fresh_bot_heartbeat_is_only_information(tmp_path):
+    h = _health_for_heartbeat(tmp_path, 1)
+    assert h["flags"] == [] and any("bot heartbeat 1m 00s ago (sleeping until 17:30:32)" in i for i in h["info"])
+
+
+def test_no_heartbeat_file_means_no_flag(tmp_path):
+    h = _health_for_heartbeat(tmp_path, 99, write=False)
+    assert h["flags"] == [] and h["info"] == []
+
+
+def test_a_stale_heartbeat_is_not_flagged_when_paused_or_without_a_supervisor(tmp_path):
+    paused = {"problems": [], "roles": {"supervisor": [{"pid": 1}], "bot": []}, "paused": True}
+    assert not any("heartbeat" in f["text"] for f in _health_for_heartbeat(tmp_path, 60, paused)["flags"])
+    none = {"problems": ["no supervisor is running"], "roles": {"supervisor": [], "bot": []}, "paused": False}
+    assert not any("heartbeat" in f["text"] for f in _health_for_heartbeat(tmp_path, 60, none)["flags"])
