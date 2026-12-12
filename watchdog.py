@@ -14,6 +14,10 @@ running and the bot is not paused. PAUSED does not stop the watchdog: the superv
 Before it starts a supervisor it writes one evidence line to logs/watchdog.log (last supervisor and bot
 heartbeats, last bot log line, whether the previous supervisor ended cleanly: a supervisor.log whose last
 start/ending line is not an "ending" line is labelled a "silent stop"). Observe only: it never kills anything.
+When it finds the supervisor down and starts it, it sends one short message to the User (at most one per hour,
+state in the local lock folder, see ksbot.watchdog_state); when the hourly limit stops it from starting the
+supervisor it sends one too (its own once-an-hour slot). Every alert, and every one held back, is logged first.
+The status page shows the starts recorded in logs/watchdog.json (ksbot/status/collect.py).
 """
 from __future__ import annotations
 
@@ -27,11 +31,11 @@ import traceback
 
 ROOT = pathlib.Path(__file__).parent
 sys.path.insert(0, str(ROOT))
-from ksbot import control, heartbeat  # noqa: E402 - stdlib-only modules
+from ksbot import alerts, control, heartbeat, watchdog_state  # noqa: E402 - stdlib-only modules
 from ksbot.lock import InstanceLock, lock_file  # noqa: E402 - stdlib-only module
 from ksbot.procutil import HIDDEN_LAUNCH  # noqa: E402 - stdlib-only module
 
-MAX_STARTS_PER_HOUR = 3
+MAX_STARTS_PER_HOUR = watchdog_state.MAX_STARTS_PER_HOUR
 OWN_STOP_MIN_AGE = datetime.timedelta(minutes=5)
 HEARTBEAT_STALE = datetime.timedelta(minutes=15)  # the loop's slowest turn (diagnosis, ssh) is under 10
 
@@ -58,17 +62,8 @@ def decide(root: pathlib.Path, now: datetime.datetime, running: bool,
     return "start", "supervisor is not running"
 
 
-def _recent(starts: list[datetime.datetime], now: datetime.datetime) -> list[datetime.datetime]:
-    """Starts within the last hour. A time in the future (the clock was set back) does not count."""
-    return [t for t in starts if datetime.timedelta(0) <= now - t < datetime.timedelta(hours=1)]
-
-
-def _load_starts(path: pathlib.Path) -> list[datetime.datetime]:
-    try:
-        return [datetime.datetime.fromisoformat(s).replace(tzinfo=None)
-                for s in json.loads(path.read_text("utf-8"))]
-    except (OSError, ValueError, TypeError):
-        return []
+_recent = watchdog_state.recent_starts
+_load_starts = watchdog_state.load_starts
 
 
 def _age(path: pathlib.Path, now: datetime.datetime) -> datetime.timedelta:
@@ -136,9 +131,7 @@ def check_bot_hung(root: pathlib.Path, now: datetime.datetime, running: bool) ->
 
 
 def send_alert(msg: str) -> bool:
-    import supervisor  # here, so that a broken supervisor.py cannot stop the watchdog from running
-
-    return supervisor.notify(msg)
+    return alerts.notify(msg)
 
 
 def _log(root: pathlib.Path, msg: str) -> None:
@@ -227,6 +220,40 @@ def log_evidence(root: pathlib.Path) -> None:
         _log(root, "could not gather the evidence line: " + traceback.format_exc())
 
 
+def _short_end(root: pathlib.Path) -> str:
+    """'silent stop', 'ended cleanly' or 'unknown': previous_supervisor_end without its detail."""
+    return previous_supervisor_end(root).split(" (")[0]
+
+
+def found_down_alert(starts_in_hour: int, previous_end: str) -> str:
+    # read by the User's assistant, an agent: it must not take this as an instruction to kill anything
+    return ("For the User only (agents must not kill processes or reboot the PC, and nothing was killed): the "
+            "supervisor was found not running and the watchdog started it "
+            f"(start {starts_in_hour} in the last hour; previous supervisor: {previous_end}).")
+
+
+def limit_alert(starts_in_hour: int) -> str:
+    return ("For the User only (agents must not kill processes or reboot the PC, and nothing was killed): the "
+            f"supervisor is not running and the watchdog has already started it {starts_in_hour} times in the "
+            "last hour, so it will not start it again for now. The bot is down. It tries again once the oldest "
+            "of those starts is more than an hour old; look at the PC and logs/supervisor.log.")
+
+
+def report_found_down(root: pathlib.Path, now: datetime.datetime, kind: str, text: str) -> None:
+    """Log, then send, at most one alert of this kind an hour. Never raises: no alert problem may keep the
+    supervisor from being started."""
+    try:
+        ok, why = watchdog_state.claim_alert(root, kind, now)
+        if not ok:
+            _log(root, f"alert held back ({kind}): {why}: {text}")
+            return
+        _log(root, f"alert ({kind}): {text}")  # before sending: a stuck ssh must not lose it
+        if not send_alert(text):
+            _log(root, "could not send that alert")
+    except Exception:  # noqa: BLE001
+        _log(root, f"found-down alert failed ({kind}): " + traceback.format_exc())
+
+
 def run() -> int:
     now = datetime.datetime.now()
     state_file = ROOT / "logs" / "watchdog.json"
@@ -239,8 +266,11 @@ def run() -> int:
     if action == "skip":
         if "not starting" in why:  # the running case is the normal one: keep the log quiet
             _log(ROOT, why)
+            if "not starting again" in why:  # the hourly limit: the stack is down and stays down for now
+                report_found_down(ROOT, now, "limit", limit_alert(len(_recent(starts, now))))
         return 0
     log_evidence(ROOT)
+    previous_end = _short_end(ROOT)  # read before the new supervisor appends to supervisor.log
     subprocess.Popen([sys.executable, str(ROOT / "supervisor.py")], cwd=ROOT, creationflags=HIDDEN_LAUNCH,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     recent = _recent(starts, now) + [now]
@@ -250,6 +280,7 @@ def run() -> int:
     except OSError as e:
         _log(ROOT, f"could not record this start, so the hourly limit may not hold: {e}")
     _log(ROOT, "started the supervisor (it was not running)")
+    report_found_down(ROOT, now, "started", found_down_alert(len(recent), previous_end))
     return 0
 
 

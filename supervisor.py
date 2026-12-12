@@ -13,6 +13,7 @@ launch a fresh supervisor (picks up merged code).
 PAUSED survives a supervisor that dies: the next one (started by watchdog.py or by hand) brings up the page
 but no bot until Start is pressed. Restart ends the pause. The STOP file the supervisor writes to stop its
 bot carries control.OWN_STOP_TEXT; it never overwrites or removes any other STOP.
+Reports to the User's assistant go through ksbot.alerts.notify (also used by the watchdog).
 The loop rewrites logs/supervisor.heartbeat so watchdog.py can report a supervisor that is alive but hung.
 logs/supervisor.log is an append-only evidence log (never raises): a line when it starts (pid, parent pid and
 the names of its ancestor processes, to show what launched it), when the bot starts and exits, and an
@@ -34,7 +35,7 @@ import time
 ROOT = pathlib.Path(__file__).parent
 sys.path.insert(0, str(ROOT))  # run as a script from anywhere: `ksbot` must be importable
 from ksbot import control  # noqa: E402 - stdlib-only module
-from ksbot.localsettings import notify_settings  # noqa: E402 - machine-specific values live in local.yml
+from ksbot.alerts import notify  # noqa: E402 - stdlib-only module; the watchdog sends through it too
 from ksbot.lock import InstanceLock, lock_file  # noqa: E402 - stdlib-only module
 from ksbot.procutil import HIDDEN_LAUNCH, NO_WINDOW  # noqa: E402 - stdlib-only module
 
@@ -48,8 +49,6 @@ BAD_LINE = re.compile(r"\b(ERROR|ALERT)\b|Traceback")
 SUPERVISOR_LOG = ROOT / "logs" / "supervisor.log"
 SUPERVISOR_LOG_ENV = "KSBOT_SUPERVISOR_LOG"  # tests point this at a temporary file (tests/conftest.py)
 HEARTBEAT = datetime.timedelta(hours=4)
-MAX_NOTIFY_CHARS = 1500  # one plain-ASCII report; long enough to carry the cause and the restart steps
-_notify_off_logged = False  # log "notifications are off" once, not on every report
 
 PROMPT = """You are diagnosing the Kingshot bot in {root}. Trigger: {reason}.
 Read-only investigation: read README.md, PLAN.md, logs/ksbot.log (last ~100 lines), state.json and the newest images in logs/shots/.
@@ -202,28 +201,6 @@ def restore_normal_priority() -> None:
             step()
         except Exception as e:  # noqa: BLE001
             print(f"[supervisor] warning: could not raise {name} priority: {e}", file=sys.stderr)
-
-
-def notify(msg: str) -> bool:
-    """Send a short plain-ASCII report to the User's assistant over ssh (best effort, never raises). True if sent.
-    The ssh host and the remote command come from local.yml; without them nothing is sent."""
-    global _notify_off_logged
-    settings = notify_settings()
-    if settings is None:
-        if not _notify_off_logged:
-            _notify_off_logged = True
-            print("[supervisor] notifications are off: no notify.ssh_host / notify.command in local.yml")
-        return False
-    ssh_host, command = settings
-    clean = re.sub(r"[^A-Za-z0-9 .,:;()/%+=_-]", " ", msg)
-    clean = re.sub(r"\s+", " ", clean).strip()[:MAX_NOTIFY_CHARS]
-    try:
-        res = subprocess.run(["ssh", ssh_host, command.format(msg="Kingshot bot: " + clean)],
-                             capture_output=True, text=True, timeout=90, creationflags=NO_WINDOW)
-        return res.returncode == 0
-    except Exception as e:  # noqa: BLE001
-        print(f"[supervisor] could not notify assistant: {e}")
-        return False
 
 
 def _when(iso: str | None) -> str:

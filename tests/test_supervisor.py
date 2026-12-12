@@ -47,10 +47,12 @@ def test_status_line_survives_a_missing_state_file(tmp_path, monkeypatch):
 
 def test_message_survives_the_ascii_filter_and_fits_the_cap():
     import re
+
+    from ksbot import alerts
     msg = sup.describe_exit(0, True, "x", "a; b")
     clean = re.sub(r"[^A-Za-z0-9 .,:;()/%+=_-]", " ", msg)
     clean = re.sub(r"\s+", " ", clean).strip()
-    assert "delete the file STOP" in clean and len(clean) <= sup.MAX_NOTIFY_CHARS
+    assert "delete the file STOP" in clean and len(clean) <= alerts.MAX_NOTIFY_CHARS
 
 
 def test_the_supervisor_owns_the_status_page_and_stops_unmanaged_copies_first(monkeypatch):

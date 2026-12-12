@@ -12,7 +12,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-from ksbot import control, heartbeat
+from ksbot import control, heartbeat, watchdog_state
 from ksbot.config import Config
 from ksbot.procutil import NO_WINDOW
 from ksbot.recovery_state import (COUNTERS, EMULATOR, GAME, LAUNCH_COUNTER, PREVENTIVE_COUNTER, RECONNECT,
@@ -410,6 +410,31 @@ def _heartbeat_health(root: Path, procs: dict, now: datetime, add, info: list[st
             "supervisor is running: it may be hung or stopped silently (last: " + (beat.phase or "no phase")[:80] + ")")
 
 
+def _watchdog_health(root: Path, now: datetime, add, info: list[str]) -> None:
+    """The watchdog's supervisor starts from logs/watchdog.json (the list it writes; no other state). A first
+    start in an hour is a one-off; RED at watchdog_state.LOOP_STARTS_PER_HOUR (2) starts within the last hour,
+    because a second death in an hour is a restart loop; at MAX_STARTS_PER_HOUR (3) the watchdog also stops
+    starting the supervisor until the oldest of those is an hour old. No file, an unreadable one or no recent
+    start shows nothing. Never raises."""
+    try:
+        now = now.replace(tzinfo=None)  # the watchdog writes naive local times
+        starts = sorted(watchdog_state.load_starts(root / "logs" / "watchdog.json"))
+        starts = [t for t in starts if t <= now]  # a time in the future (clock set back) says nothing
+        if not starts:
+            return
+        recent = watchdog_state.recent_starts(starts, now)
+        info.append(f"watchdog started the supervisor {ago(starts[-1], now)}; "
+                    f"{len(recent)} start(s) in the last hour")
+        if len(recent) >= watchdog_state.MAX_STARTS_PER_HOUR:
+            add("red", f"the watchdog has started the supervisor {len(recent)} times in the last hour: a restart "
+                "loop. It has hit its limit and will not start the supervisor again this hour")
+        elif len(recent) >= watchdog_state.LOOP_STARTS_PER_HOUR:
+            add("red", f"the watchdog has started the supervisor {len(recent)} times in the last hour: the "
+                "supervisor keeps dying (a restart loop)")
+    except Exception:  # noqa: BLE001 - a status line must never take the page down
+        return
+
+
 def health_report(config: Config, state: State, procs: dict, log: dict, now: datetime,
                   tasks: dict | None = None, slots: dict | None = None) -> dict:
     """flags: what needs attention, worst first. Each is {"sev": "red"|"amber", "text": str}."""
@@ -442,6 +467,7 @@ def health_report(config: Config, state: State, procs: dict, log: dict, now: dat
             else:
                 info.append(text.replace("last error", "last error (cleared)", 1))
     _heartbeat_health(root, procs, now, add, info)
+    _watchdog_health(root, now, add, info)
     if isinstance(tasks, dict) and "rows" in tasks:
         for r in tasks["rows"]:
             bad = r["last_result"] in ("failed", "aborted") or r["failures"] >= 2
