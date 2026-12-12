@@ -12,7 +12,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-from ksbot import control
+from ksbot import control, heartbeat
 from ksbot.config import Config
 from ksbot.procutil import NO_WINDOW
 from ksbot.recovery_state import (COUNTERS, EMULATOR, GAME, LAUNCH_COUNTER, PREVENTIVE_COUNTER, RECONNECT,
@@ -395,6 +395,21 @@ def _error_is_current(state: State, now: datetime) -> bool:
     return not (rec and rec.last_result == "ok" and rec.last_run and rec.last_run > at)
 
 
+def _heartbeat_health(root: Path, procs: dict, now: datetime, add, info: list[str]) -> None:
+    """The bot writes its heartbeat while asleep as well as while working (ksbot/heartbeat.py), so one older
+    than heartbeat.BOT_HEARTBEAT_STALE with a supervisor running and the bot not stopped on purpose means
+    it may be hung or have stopped silently. No heartbeat file (code from before it existed) says nothing."""
+    beat = heartbeat.read(root)
+    if beat is None:
+        return
+    age = beat.age(now)
+    info.append(f"bot heartbeat {_dur(int(age.total_seconds()))} ago ({beat.phase or 'no phase'})")
+    supervisor_up = bool((procs.get("roles") or {}).get("supervisor"))
+    if supervisor_up and not procs.get("paused") and age >= heartbeat.BOT_HEARTBEAT_STALE:
+        add("red", f"the bot has not written its heartbeat for {int(age.total_seconds() // 60)} min while the "
+            "supervisor is running: it may be hung or stopped silently (last: " + (beat.phase or "no phase")[:80] + ")")
+
+
 def health_report(config: Config, state: State, procs: dict, log: dict, now: datetime,
                   tasks: dict | None = None, slots: dict | None = None) -> dict:
     """flags: what needs attention, worst first. Each is {"sev": "red"|"amber", "text": str}."""
@@ -426,6 +441,7 @@ def health_report(config: Config, state: State, procs: dict, log: dict, now: dat
                 add("red", text)
             else:
                 info.append(text.replace("last error", "last error (cleared)", 1))
+    _heartbeat_health(root, procs, now, add, info)
     if isinstance(tasks, dict) and "rows" in tasks:
         for r in tasks["rows"]:
             bad = r["last_result"] in ("failed", "aborted") or r["failures"] >= 2

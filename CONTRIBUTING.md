@@ -185,6 +185,8 @@ The one `STOP` it removes is the supervisor's own temporary one (its text is `co
 
 The supervisor writes `logs/supervisor.heartbeat` each loop. If it is stale (15 minutes) on two watchdog runs in a row, the watchdog logs it and sends one message; it never kills the supervisor. Watchdog failures are logged to `logs/watchdog.log`.
 
+Silent-stop evidence (observe only, `docs/INCIDENT_2026-12-07.md`): the bot rewrites `bot.heartbeat` (pid, time, phase) in the local lock folder at most every 30 seconds, while asleep as well as while working. The status page shows a red flag when a supervisor is running, the bot is not paused and that heartbeat is older than 20 minutes; with two consecutive stale watchdog runs the watchdog logs it and sends one message (once per hang), and never kills anything. No heartbeat file means no flag. The supervisor appends to `logs/supervisor.log` (start with parent process names, bot start and exit, an `ending:` line on every exit), and before starting a supervisor the watchdog logs one line to `logs/watchdog.log` with the last heartbeats, the last bot log time, STOP / PAUSED, and whether the previous supervisor ended cleanly or was a "silent stop".
+
 The task runs at priority 4 (normal), because the supervisor, bot and status page inherit it; the Task Scheduler default (7) made the status page several times slower. After pulling a change to `tools/install_watchdog.ps1` (including the one that added the priority), the user re-runs the script once to re-register the task; agents do not run it. Until then `supervisor.py` raises its own priority to normal at startup.
 
 ## 6. Private data and images stay out of the repo
