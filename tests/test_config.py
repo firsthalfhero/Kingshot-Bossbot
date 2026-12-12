@@ -31,9 +31,11 @@ def test_shipped_config_yml_loads_with_defaults():
     assert c.adb.path == r"C:\Program Files\BlueStacks_nxt\HD-Adb.exe"
     # reward_survey (2026-12-10) and three reward collectors (2026-12-11) are switched on in the shipped
     # config with the User's approval; rewards_storehouse is switched off again (2026-12-11: redundant,
-    # the My Rewards list covers it); everything else must stay at its default.
+    # the My Rewards list covers it); city_camera_survey is switched on (2026-12-12, the User approved);
+    # everything else must stay at its default.
     allowed = {name: {"enabled": True} for name in (
         "reward_survey", "rewards_daily_panel", "rewards_quests", "rewards_intel")}
+    allowed["city_camera_survey"] = {"enabled": True}
     allowed["rewards_storehouse"] = {"enabled": False}
     assert c == config_from_dict({"tasks": allowed}, root=ROOT)
 
