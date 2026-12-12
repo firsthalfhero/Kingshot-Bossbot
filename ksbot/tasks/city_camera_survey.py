@@ -78,9 +78,6 @@ class _CameraGate:
             self.panned += 1
         return outcome
 
-    def __getattr__(self, name):  # budget, device ... read-only access for the drag cap
-        return getattr(self._gate, name)
-
 
 class CityCameraSurveyTask:
     name = "city_camera_survey"

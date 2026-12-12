@@ -428,6 +428,21 @@ def test_survey_gate_allows_only_pan_back_and_the_leave_targets(tmp_path, home):
     assert g.back(reason="t").sent and dev.backs == 1
 
 
+def test_survey_gate_exposes_nothing_else_of_the_tap_gate(tmp_path):
+    class FakeGate:
+        budget = object()
+        device = object()
+
+        def some_new_method(self, *a, **k):
+            raise AssertionError("must not be reachable")
+
+    g = CS._CameraGate(FakeGate())
+    for name in ("some_new_method", "budget", "device", "live"):
+        assert not hasattr(g, name)
+    public = {n for n in dir(g) if not n.startswith("_")}
+    assert public == {"tap", "back", "hold", "swipe", "pan", "tapped", "panned"}
+
+
 # ---------------------------------------------------------------- the survey task
 def survey_cfg(tmp_path, **kw):
     return config_from_dict({"tasks": {"city_camera_survey": {"enabled": True, **kw}},
