@@ -389,10 +389,11 @@ def test_config_defaults_and_validation():
     assert config_from_dict({"tasks": {"city_camera_survey": {"max_drags": 30}}}).tasks.city_camera_survey.max_drags == 30
 
 
-def test_the_shipped_config_has_the_survey_off():
+def test_the_shipped_config_has_the_survey_on():
     from ksbot.config import load_config
     root = Path(__file__).resolve().parent.parent
-    assert load_config(root / "config.yml").tasks.city_camera_survey.enabled is False
+    c = load_config(root / "config.yml").tasks.city_camera_survey
+    assert c.enabled is True and c.interval_hours == 24 and c.max_drags == 28
 
 
 def test_state_round_trip():
