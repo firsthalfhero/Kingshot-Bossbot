@@ -512,4 +512,26 @@ def test_a_playing_pause_is_not_a_fault_or_a_flag(tmp_path):
     assert "the bot process is not running" not in rep["problems"]
     h = C.health_report(config_from_dict({}, root=tmp_path), State(), rep,
                         {"events": [], "last": NOW, "mode": "LIVE"}, NOW)
-    assert not h["flags"]
+    assert not h["flags"]
+
+
+def test_an_expired_playing_pause_does_not_start_the_bot_under_the_users_stop_file(tmp_path, monkeypatch):
+    loop = play_loop(tmp_path, monkeypatch, [("play 10", 0), (None, 11 * 60), (None, 20), (None, 0), (None, 0)])
+    orig = sup.wait_or_control
+    turns = []
+
+    def turn(seconds):
+        turns.append(1)
+        if len(turns) == 2:  # the User's kill switch appears while the pause runs out
+            (tmp_path / "STOP").write_text("")
+        if len(turns) == 4:
+            (tmp_path / "STOP").unlink()
+        orig(seconds)
+
+    monkeypatch.setattr(sup, "wait_or_control", turn)
+    log = tmp_path / "events.log"
+    monkeypatch.setenv(sup.SUPERVISOR_LOG_ENV, str(log))
+    sup.main()
+    assert loop.snaps[1:5] == [(1, True)] * 3 + [(2, False)]  # held while STOP exists, then started
+    assert loop.bots == 2 and not control.is_paused(tmp_path)  # started once STOP was gone
+    assert log.read_text().count("resume is held") == 1

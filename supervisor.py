@@ -451,6 +451,7 @@ def _main() -> int:
     last_beat = datetime.datetime.now()
     last_diag = datetime.datetime.min
     log_pos = LOG.stat().st_size if LOG.exists() else 0
+    resume_held = False
     try:
         while True:
             beat()
@@ -497,10 +498,16 @@ def _main() -> int:
                 relaunch_supervisor()
                 return code
             if proc is None and control.resume_due(ROOT, _now()):  # a playing pause has run out
-                proc = start_bot(py, "playing pause over")
-                log_pos = LOG.stat().st_size if LOG.exists() else 0
-                notify("resumed: your playing pause is over, the bot is running again. " + status_line())
-                continue
+                if (ROOT / "STOP").exists() and not control.is_own_stop(ROOT):
+                    if not resume_held:  # the User's kill switch wins; say so once, not every turn
+                        resume_held = True
+                        log_event("playing pause is over but the resume is held: a STOP file exists")
+                else:
+                    resume_held = False
+                    proc = start_bot(py, "playing pause over")
+                    log_pos = LOG.stat().st_size if LOG.exists() else 0
+                    notify("resumed: your playing pause is over, the bot is running again. " + status_line())
+                    continue
             if proc is None:  # stopped on request: keep the page up, nothing else to do
                 if (status_proc is None or status_proc.poll() is not None) and \
                         datetime.datetime.now() - last_status_try >= STATUS_RESTART_COOLDOWN:

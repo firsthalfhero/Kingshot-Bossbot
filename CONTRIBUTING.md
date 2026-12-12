@@ -132,7 +132,7 @@ Every process, server or background job has exactly one owner, and nothing is le
   and a new supervisor does the same. `resume` (the page's "Resume now") or Start ends it early; Stop turns it
   into an ordinary indefinite Stop; `resume` does nothing on an ordinary Stop. A playing `PAUSED` that is
   unreadable or more than 240 minutes ahead counts as expired, so it cannot keep the bot down for good.
-  Emulator recovery stays off while `PAUSED` exists, a playing pause included.
+  Emulator recovery stays off while `PAUSED` exists, a playing pause included. A `STOP` file that is not the supervisor's own holds the resume back (logged once) until it is removed.
 - Anything started for a quick look (a preview server, a test run in the background, a worktree) is
   stopped or removed in the same task, and the process list is checked at the end: exactly one supervisor,
   one bot and one status page, no conflict-copy files in the project folder.
