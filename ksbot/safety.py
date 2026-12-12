@@ -54,6 +54,12 @@ NAV_TARGETS = frozenset({
     # User, 2026-12-12 (quote above): the "Help" tile of the Alliance screen's menu grid, only for
     # alliance_help. Opens the Alliance Help screen; nothing is claimed or spent by tapping it.
     "alliance_help_tile",
+    # PROPOSED, needs the User's approval (infirmary task, ships OFF): "infirmary_bubble" is the green "+"
+    # bubble over the Infirmary in the city (private template; opens Heal Injured or the building menu,
+    # spends nothing); "infirmary_ask_help" is the handshake bubble that appears after Heal and asks the
+    # alliance for help (a further flag, tasks.infirmary.ask_help, false by default). Only the infirmary
+    # task's own gate lets either through.
+    "infirmary_bubble", "infirmary_ask_help",
 })
 
 # Matched case-insensitively against every token. Leading \b on short words avoids

@@ -335,6 +335,32 @@ class AllianceHelpConfig(RewardCollectorConfig):
 
 
 @dataclass
+class InfirmaryConfig(RewardCollectorConfig):
+    """infirmary: heal the injured troops when the green "+" bubble shows (docs/INFIRMARY.md). Ships OFF
+    (it has never run on the real game). max_claims_per_day is the cap on Heal taps per UTC day."""
+    interval_hours: int = 3
+    max_claims_per_day: int = 4
+    # Heal only if, for EVERY resource, the stock left after the heal is still >= this (units, not K/M).
+    resource_floor: int = 10000
+    # ... and the heal costs at most this share of each stock: a heal can never starve a training batch
+    # (the 4 stocks are the same ones Train spends). 0.10 = at most 10 %.
+    max_cost_share: float = 0.10
+    # bring the Infirmary into view with the city camera (needs a calibrated "infirmary" offset in the
+    # private offsets file); false = act only when the bubble is already on screen
+    use_camera: bool = True
+    # PROPOSED, needs the User's approval: after Heal, tap the handshake bubble to ask the alliance for
+    # help. Off until approved (the tap is not allowlisted for any other purpose).
+    ask_help: bool = False
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.resource_floor < 0:
+            raise ConfigError("tasks.infirmary.resource_floor must be >= 0")
+        if not 0.0 < self.max_cost_share <= 1.0:
+            raise ConfigError("tasks.infirmary.max_cost_share must be > 0 and <= 1")
+
+
+@dataclass
 class TasksConfig:
     construction: ConstructionConfig = field(default_factory=ConstructionConfig)
     troop_training: TroopTrainingConfig = field(default_factory=TroopTrainingConfig)
@@ -347,6 +373,7 @@ class TasksConfig:
     rewards_intel: RewardCollectorConfig = field(default_factory=RewardCollectorConfig)
     rewards_storehouse: RewardCollectorConfig = field(default_factory=RewardCollectorConfig)
     alliance_help: AllianceHelpConfig = field(default_factory=AllianceHelpConfig)
+    infirmary: InfirmaryConfig = field(default_factory=InfirmaryConfig)
 
 
 @dataclass
@@ -465,6 +492,7 @@ def config_from_dict(raw: Any, root: Path | None = None) -> Config:
                for name in ("rewards_intel", "rewards_storehouse")},
             alliance_help=_section(AllianceHelpConfig, tasks_raw.get("alliance_help"),
                                    "tasks.alliance_help"),
+            infirmary=_section(InfirmaryConfig, tasks_raw.get("infirmary"), "tasks.infirmary"),
         ),
         reconnect=_section(ReconnectConfig, raw.get("reconnect"), "reconnect"),
         paths=_section(PathsConfig, raw.get("paths"), "paths"),

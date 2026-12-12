@@ -42,6 +42,10 @@ PRIVATE_TEMPLATES = {
     # map icon of the "World" button in the city bottom bar (its label is often mis-read)
     # compass bubble floating over the Watchtower in the city (private capture)
     "intel_compass_bubble": ("city_watchtower_compass_native.png", (342, 318, 56, 56), True),
+    # green "+" bubble over the Infirmary (injured troops waiting) and the handshake bubble that replaces it while
+    # it heals (ask alliance help): the white body of each bubble, pointer and rim cut off (private captures)
+    "infirmary_bubble": ("inf_1_native.png", (372, 452, 46, 46), True),
+    "infirmary_ask_help": ("inf_3_native.png", (368, 452, 46, 46), True),
 }
 
 

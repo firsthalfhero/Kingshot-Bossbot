@@ -98,3 +98,7 @@ Also useful: the Academy bubble when a research finished, and the bar after Help
 ## Alliance Help (private captures, 2026-12-12)
 
 `alliance_help_1_native.png`: the Alliance Help screen with five request rows, the teal `Help All` button and the yellow banner with its `View` button (a purchase upsell: never tapped). `alliance_help_2_native.png`: the same screen, empty state (`No help requests`, no Help All). Both live in `<private-fixtures-location>`; `alliance.png` (above) shows the Help tile. See docs/ALLIANCE_HELP.md.
+
+## Infirmary (private captures, 2026-12-12)
+
+`inf_1_native.png`: the city with the green `+` bubble over the Infirmary. `inf_2_native.png`: Heal Injured (Quick Select, Finish with gems, Heal). `inf_3_native.png`: the city while it heals (handshake bubble). `inf_4_native.png`: the `N Soldiers healed!` and `Ally help request sent!` toasts. They live in `<private-fixtures-location>` (tests also read `private/fixtures`); the bubble templates are cut from them (docs/INFIRMARY.md).
