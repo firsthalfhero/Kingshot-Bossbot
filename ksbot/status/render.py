@@ -109,7 +109,8 @@ def attention_report(d: dict) -> str:
     p = d.get("policy")
     if isinstance(p, dict) and "caps" in p:
         lines += ["", f"Policy: {'ENFORCING' if p['enforce'] else 'shadow'}, {p.get('total_today', 0)} decision(s) today, "
-                      f"{p.get('disagreements_today', 0)} disagreement(s)"]
+                      f"{p.get('disagreements_today', 0)} disagreement(s), {p.get('blocked_today', 0)} blocked by policy, "
+                      f"{p.get('errors_today', 0)} engine error(s)"]
         for x in p.get("recent_blocks", [])[:5]:
             lines.append(f"- {_ts(x['ts'])} {x['verdict']} {x['rules']}: {'; '.join(x['reasons'] or [])} [{x['outcome']}]")
     if isinstance(log, dict) and log.get("events"):
@@ -259,7 +260,8 @@ def _policy(d: dict) -> str:
         mode = "DISABLED"
     blocked = len(p["recent_blocks"])
     summary = (f'{e("enforcing" if p["enforce"] else "shadow")} &middot; {p["total_today"]} today &middot; '
-               f'{blocked} blocked/deferred/disagreed &middot; {p["disagreements_today"]} disagreement(s)')
+               f'{blocked} blocked/deferred/disagreed &middot; {p["disagreements_today"]} disagreement(s) &middot; '
+               f'{p.get("blocked_today", 0)} blocked by policy')
     if "rules" in p:
         rules = "".join(
             f'<tr><td><b>{e(r["id"])}</b></td><td>{e(r["rationale"])}'
@@ -274,7 +276,11 @@ def _policy(d: dict) -> str:
     counts = "".join(f"<tr><td>{e(k)}</td><td>{v}</td></tr>" for k, v in p["counts_today"].items()) \
         or '<tr><td class="muted" colspan="2">no decisions logged today' + ('' if p["has_log"] else " (log not created yet: restart the bot on the new code)") + "</td></tr>"
     dis = p["disagreements_today"]
-    dis_html = (f'<div class="bad">{dis} decision(s) today where the policy disagreed with the task\'s own cap</div>' if dis else
+    extra = (f'<div class="muted small">{p.get("blocked_today", 0)} action(s) blocked by the policy today; '
+             f'{p.get("would_block_today", 0)} more would have been in enforce mode</div>')
+    if p.get("errors_today"):
+        extra += f'<div class="bad">{p["errors_today"]} policy engine error(s) today: the tasks\' own caps were used</div>'
+    dis_html = extra + (f'<div class="bad">{dis} decision(s) today where the policy disagreed with the task\'s own cap</div>' if dis else
                 '<div class="muted small">no decisions yet today, so there is nothing to compare</div>' if not p["total_today"] else
                 '<div class="ok small">the policy and the tasks agree on every decision so far today</div>')
     blocks = "".join(

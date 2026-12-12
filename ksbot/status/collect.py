@@ -272,7 +272,8 @@ def slot_report(state: State, now: datetime) -> list[dict]:
 
 # ------------------------------------------------------------------ policy
 def policy_report(config: Config, state: State, now: datetime) -> dict:
-    out: dict[str, Any] = {"enforce": config.policy.enforce, "enabled": config.policy.enabled}
+    out: dict[str, Any] = {"enforce": config.policy.enforce, "mode": config.policy.mode,
+                           "enabled": config.policy.enabled}
     try:
         from ksbot.policy.engine import load_policy
 
@@ -309,10 +310,16 @@ def policy_report(config: Config, state: State, now: datetime) -> dict:
         key = f"{d.get('verdict')} ({', '.join(d.get('rules') or [])})"
         counts[key] = counts.get(key, 0) + 1
     notable = [d for d in decisions if d.get("verdict") != "allow"
-               or "DISAGREE" in str(d.get("tap_outcome"))]
+               or "DISAGREE" in str(d.get("tap_outcome")) or str(d.get("tap_outcome")).startswith("error")]
     out["total_today"] = len(today)
     out["counts_today"] = dict(sorted(counts.items()))
     out["disagreements_today"] = sum(1 for d in today if "DISAGREE" in str(d.get("tap_outcome")))
+    # blocked = the policy stopped an action the task would have taken (enforce mode only);
+    # would_block = the same disagreement seen in shadow mode; errors = the engine raised.
+    out["blocked_today"] = sum(1 for d in today if "policy-blocked" in str(d.get("tap_outcome")))
+    out["would_block_today"] = sum(1 for d in today if d.get("tap_outcome") == "shadow-DISAGREE"
+                                   and d.get("verdict") != "allow")
+    out["errors_today"] = sum(1 for d in today if str(d.get("tap_outcome")).startswith("error"))
     out["recent_blocks"] = [{
         "ts": _parse_dt(d.get("ts")), "verdict": d.get("verdict"), "rules": d.get("rules"),
         "reasons": d.get("reasons"), "outcome": d.get("tap_outcome"), "action": d.get("action"),

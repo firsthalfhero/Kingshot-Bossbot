@@ -27,9 +27,20 @@ def _clean(value):
     return value
 
 
+MAX_BYTES = 5_000_000  # past this the file is moved to <name>.1 (replacing the older one): two files at most
+
+
 class DecisionLog:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, max_bytes: int = MAX_BYTES) -> None:
         self.path = Path(path)
+        self.max_bytes = max_bytes
+
+    def _rotate(self) -> None:
+        try:
+            if self.path.stat().st_size >= self.max_bytes:
+                os.replace(self.path, self.path.with_name(self.path.name + ".1"))
+        except FileNotFoundError:
+            pass
 
     def record(self, now: datetime, request: dict, verdict, *, llm_input: str | None = None,
                llm_output: str | None = None, tap_outcome: str | None = None) -> dict:
@@ -48,6 +59,7 @@ class DecisionLog:
             "tap_outcome": tap_outcome,
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._rotate()
         line = json.dumps(entry, sort_keys=True, default=str, allow_nan=False)
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
