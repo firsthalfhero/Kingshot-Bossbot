@@ -320,6 +320,12 @@ class RewardsDailyPanelConfig(RewardCollectorConfig):
     # open the Advanced / Epic recruit rows and tap the button that reads exactly Free; enabled
     # separately from the task itself, so it stays off even when the Online Rewards claim is on
     recruit_free: bool = False
+    recruit_free_per_day: int = 1  # most free recruit taps per UTC day (Advanced has several free; one is enough)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.recruit_free_per_day < 0:
+            raise ConfigError("tasks.rewards_daily_panel.recruit_free_per_day must be >= 0")
 
 
 @dataclass

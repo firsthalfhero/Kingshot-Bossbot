@@ -147,9 +147,17 @@ class RecruitScreen:
     # exactly one such button or when any other text (a digit, a price, a gem word, "x10") sits inside
     # its body. Tapping it IS the free recruit (rewards_daily_panel, recruit_free only).
     free_button: Target | None
+    # The "Daily free recruitments: N" counter of the Advanced card (None when not read). A free recruit
+    # is verified by this number going down (the button stays while free recruits are left).
+    free_left: int | None = None
 
 
 _PAID_WORDS = re.compile(r"\d|gem|x\s*\d|buy|pay|price|purchase", re.IGNORECASE)
+# The green button reads "Recruit x1" over "Free" (real capture). That label is the one extra text allowed
+# inside the body; the orange key-cost button has no "Free" token and any key count ("x1") or "times" text
+# inside the body still fails closed.
+_FREE_LABEL = "recruitx1"
+_FREE_LEFT = re.compile(r"^dailyfreerecruitments:?(\d{1,2})$")
 
 
 def parse_recruit_screen(frame: Frame) -> RecruitScreen | None:
@@ -162,9 +170,11 @@ def parse_recruit_screen(frame: Frame) -> RecruitScreen | None:
     if len(seeds) == 1:
         body = button_body(frame.image, seeds[0].box)
         inside = [t for t in tokens if screens.boxes_overlap(t.box, body)]
-        if all(t.compact == "free" for t in inside) and not any(_PAID_WORDS.search(t.text) for t in inside):
+        if (all(t.compact in ("free", _FREE_LABEL) for t in inside)
+                and not any(_PAID_WORDS.search(t.text) for t in inside if t.compact != _FREE_LABEL)):
             free = _target(frame, "button", "Free", body, tokens, seeds[0].score)
-    return RecruitScreen(tuple(t.text for t in tokens), free)
+    counts = [int(m.group(1)) for t in tokens if (m := _FREE_LEFT.match(t.compact))]
+    return RecruitScreen(tuple(t.text for t in tokens), free, counts[0] if len(counts) == 1 else None)
 
 
 # --------------------------------------------------------- side panel, Daily tab

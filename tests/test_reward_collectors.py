@@ -277,12 +277,37 @@ def test_free_recruit_only_when_enabled(world, allowed, tmp_path):
 
 def test_free_recruit_taps_only_the_free_row_and_button_then_restores_town(world, allowed, tmp_path):
     task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, RECRUIT_RUN,
-                                    tasks={"recruit_free": True})
+                                    tasks={"recruit_free": True, "recruit_free_per_day": 2})
     assert res.status == "ok", res.notes
     assert names.count("daily_recruit_arrow") == 1  # Epic reads a timer, not Free: not opened
     assert names.count("Free") == 1 and "advanced free recruit claimed" in res.notes
     assert "epic recruit row reads" in res.notes and "panel_town_tab" in names
     assert shots(tmp_path, "recruit-advanced")  # evidence for the screen that has no capture
+
+
+def test_free_recruit_leaves_the_result_screen_with_back_only_and_counts_the_day(world, allowed, tmp_path):
+    task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, RECRUIT_RUN,
+                                    tasks={"recruit_free": True})
+    # the Rewards result screen (POPUP: key-cost Recruit x1, x2 / times buttons) is only ever left by BACK
+    assert dev.backs >= 1 and names.count("Free") == 1
+    assert set(names) <= {"panel_open_tab", "panel_daily_tab", "daily_recruit_arrow", "Free", "panel_town_tab",
+                          "panel_close_tab", "back_arrow", "dialog_close_x", "world_town_button"}
+    assert ctx.state.counter(DP.RECRUIT_COUNTER, utc_day()) == 1
+
+
+def test_free_recruit_is_capped_per_utc_day(world, allowed, tmp_path):
+    st = State()
+    st.bump(DP.RECRUIT_COUNTER, utc_day(), 1)  # the default cap of 1 is already used
+    task, res, ctx, dev, names = go(tmp_path, DP.RewardsDailyPanelTask, [HOME, PANEL, DAILY_RECRUIT, HOME],
+                                    tasks={"recruit_free": True}, state=st)
+    assert "daily_recruit_arrow" not in names and "Free" not in names
+    assert "free recruit cap of 1 per UTC day reached" in res.notes
+
+
+def test_recruit_free_per_day_config():
+    assert config_from_dict({}).tasks.rewards_daily_panel.recruit_free_per_day == 1
+    with pytest.raises(ConfigError):
+        config_from_dict({"tasks": {"rewards_daily_panel": {"recruit_free_per_day": -1}}})
 
 
 @pytest.mark.parametrize("screen", [RECRUIT_NUM, RECRUIT_PAID])
@@ -307,6 +332,11 @@ def test_recruit_row_and_button_helpers_fail_closed():
         assert not DP.reads_exactly_free(row("Advanced", second))
     f = Target("button", "Free", BOX, 1, ("Free",))
     assert DP.free_button_ok(f)
+    assert DP.free_button_ok(Target("button", "Free", BOX, 1, ("Recruitx1", "Free")))
+    assert DP.free_button_ok(Target("button", "Free", BOX, 1, ("Recruit x1", "Free")))
+    for texts in (("Free", "x10"), ("Recruitx1",), ("Recruitx1", "x1"), ("Recruit x1", "Free", "x1"),
+                  ("Recruit 2 times", "Free"), ("Recruitx1", "300"), ("Recruitx1", "Free", "Gems")):
+        assert not DP.free_button_ok(Target("button", "Free", BOX, 1, texts))
     assert not DP.free_button_ok(Target("button", "Free", BOX, 1, ("Free", "x10")))
     assert not DP.free_button_ok(Target("button", "Free", BOX, 1, ()))
     assert not DP.free_button_ok(Target("button", "Claim", BOX, 1, ("Free",)))

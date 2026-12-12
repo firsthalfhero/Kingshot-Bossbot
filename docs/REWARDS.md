@@ -13,9 +13,15 @@ All examples use placeholders; no account data lives in this file.
     Rewards, Gourmet Feast, ...) only when the row reads completed/complete/claimable and the tick is
     present, one row at a time with a re-read of the Daily tab between claims. With `recruit_free: true` (default false)
     it opens an Advanced/Epic row only when its text is exactly Free, and taps the recruit button
-    only if its own text is exactly "Free" (no digit, price, gem, "x10" or other token). The recruit
-    screen has no capture, so it is recognised by a "Recruit" title only, fails closed, and a shot
-    is saved each visit. The panel is restored to the Town tab afterwards.
+    only if its own text is exactly "Free" (the "Recruit x1" label printed above it is the only other
+    text allowed; no price, gem, key count, "x2"/"times" or other token). The recruit screen is
+    recognised by its "Recruit" title and fails closed; real captures (recruit screen, chest animation,
+    Rewards result screen) are regression-tested. After the tap the chest animation plays, then the Rewards
+    result screen, which has an orange key-cost "Recruit x1" and "times" buttons: those are NEVER tapped; the
+    screen is left with the BACK key only. The recruit is verified by the "Daily free recruitments" counter going
+    down (or the Free button going). `recruit_free_per_day` (default 1) caps the free recruits per UTC day.
+    The panel is restored to the Town tab afterwards. If the Epic card is free at the same time as the
+    Advanced one, two "Free" buttons are on screen and the parser refuses both (no capture of that state).
   - `rewards_quests`: quest scroll, Daily then Growth tab; taps rows whose button reads exactly
     "Claim" (never "Go"), bounded. Activity-point chests are NOT tapped (claimable and claimed
     cannot be told apart without a capture); points and thresholds are only logged.

@@ -161,11 +161,11 @@ class Run:
                 self.ctx.sleep(self.ctx.rng.uniform(*navigation.POLL_SECONDS))
         return None
 
-    def after_claim(self, ok) -> Frame | None:
+    def after_claim(self, ok, tries: int = SETTLE_TRIES + 2) -> Frame | None:
         """Re-read after a claim: a Rewards popup is dismissed with BACK (never a tap), then the
         first frame satisfying `ok` is returned (None if none does)."""
         self.last_after = None
-        for i in range(SETTLE_TRIES + 2):
+        for i in range(tries):
             frame = self.ctx.device.screenshot()
             self.last_after = frame
             if screens.identify(frame) == Screen.REWARD_POPUP:
