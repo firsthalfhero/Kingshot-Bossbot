@@ -4,6 +4,7 @@ There is deliberately no dry-run/live key: live mode comes only from the --live 
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -12,6 +13,10 @@ from typing import Any
 import yaml
 
 from ksbot.lock import lock_dir
+
+
+log = logging.getLogger("ksbot.config")
+POLICY_MODES = ("shadow", "enforce")
 
 
 class ConfigError(ValueError):
@@ -360,9 +365,14 @@ class PathsConfig:
 @dataclass
 class PolicyConfig:
     enabled: bool = True  # load policy/f2p.yaml and record every capped-action decision
-    enforce: bool = False  # False = shadow: log only, tasks keep their own answer; True = obey the policy
+    mode: str = "shadow"  # "shadow": log only, tasks keep their own answer; "enforce": the policy can block.
+                          # Anything else is read as "shadow" (see config_from_dict)
     file: str = "policy/f2p.yaml"
     decisions: str = "logs/decisions.jsonl"
+
+    @property
+    def enforce(self) -> bool:
+        return self.mode == "enforce"
 
 
 @dataclass
@@ -438,6 +448,14 @@ def config_from_dict(raw: Any, root: Path | None = None) -> Config:
     unknown = sorted(set(tasks_raw) - {f.name for f in fields(TasksConfig)})
     if unknown:
         raise ConfigError(f"tasks: unknown key(s) {', '.join(unknown)}")
+    policy_raw = raw.get("policy")
+    if isinstance(policy_raw, dict) and "mode" in policy_raw:
+        mode = policy_raw["mode"]
+        mode = mode.strip().lower() if isinstance(mode, str) else None
+        if mode not in POLICY_MODES:
+            log.warning("policy.mode %r is not one of %s: using shadow", policy_raw["mode"], POLICY_MODES)
+            mode = "shadow"
+        policy_raw = {**policy_raw, "mode": mode}
     recovery_raw = raw.get("recovery")
     if isinstance(recovery_raw, dict) and recovery_raw.get("preventive_restart_time") is False:
         recovery_raw = {**recovery_raw, "preventive_restart_time": "off"}  # YAML reads a bare off as false
@@ -468,7 +486,7 @@ def config_from_dict(raw: Any, root: Path | None = None) -> Config:
         ),
         reconnect=_section(ReconnectConfig, raw.get("reconnect"), "reconnect"),
         paths=_section(PathsConfig, raw.get("paths"), "paths"),
-        policy=_section(PolicyConfig, raw.get("policy"), "policy"),
+        policy=_section(PolicyConfig, policy_raw, "policy"),
         recovery=_section(RecoveryConfig, recovery_raw, "recovery"),
     )
     if root is not None:

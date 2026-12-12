@@ -122,8 +122,8 @@ paths:
 
 policy:
   enabled: true                    # load policy/f2p.yaml; record every daily-cap decision in logs/decisions.jsonl
-  enforce: false                   # false = shadow: log only (a WARNING if the policy disagrees with a task's
-                                   # own cap); true = the policy's answer is used. Needs a few days of clean
-                                   # shadow logs first.
+  mode: shadow                     # shadow = log only (a WARNING if the policy disagrees with a task's own cap);
+                                   # enforce = the policy can BLOCK a capped action (never allow one a task's own
+                                   # gate denies). Any other value is read as shadow. Needs clean shadow logs first.
   file: policy/f2p.yaml
   decisions: logs/decisions.jsonl
