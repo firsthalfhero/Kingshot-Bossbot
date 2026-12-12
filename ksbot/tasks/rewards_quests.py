@@ -57,6 +57,10 @@ class RewardsQuestsTask(Collector):
                 run.shot(f"{tab}-unrecognised", frame)
                 run.note(f"{tab}: window not read")
                 return None
+            if tab == "daily" and win.activity_points is not None:
+                top = max(win.chests) if win.chests else None
+                run.observe("quest_activity", progress=win.activity_points, target=top,
+                            note="chests are not tapped by the bot")
             if tab == "daily" and not any("chests" in n for n in run.notes):
                 run.note(f"activity chests not tapped (no capture tells claimable from claimed): "
                          f"points={win.activity_points} chests={win.chests}")
@@ -66,6 +70,8 @@ class RewardsQuestsTask(Collector):
                 return frame
             run.choose_one(frame)
             run.claim(claims[0].claim, f"claim a {tab} mission")
+            if tab == "daily":
+                run.observe("daily_missions", claimed_add=1)
             after = run.after_claim(lambda f: P.parse_quest_window(f) is not None)
             if after is None:
                 run.shot(f"{tab}-after-claim-unrecognised", run.last_after)

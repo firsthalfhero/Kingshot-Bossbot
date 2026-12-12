@@ -32,6 +32,15 @@ All examples use placeholders; no account data lives in this file.
   is last run + `interval_hours`, no later than 00:05 UTC after a run; after the cap, 00:05 UTC.
   Bag items are never used.
 
+## Daily checklist (read-only)
+
+`state.json` has a schema-versioned `checklist` section (`ksbot/checklist.py`): per goal a progress / target
+or done flag, a claimed count, a last-updated time and a note. The day is the UTC date; the first record on a
+new date resets every goal (yesterday's totals are kept). The collectors only record what they already read or
+claimed; goals with no task yet (mail, VIP, recruit, infirmary, intel deploy, world actions) show "not
+automated", a goal not seen today shows "unknown", and a game wait (locked button, timer) shows "waiting":
+nothing on the checklist is ever a failure. The status page shows it under "Daily checklist".
+
 ## Private templates
 
 Image files never go in git. Templates live in `$KSBOT_PRIVATE_FIXTURES/templates` or

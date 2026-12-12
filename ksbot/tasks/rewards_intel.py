@@ -26,6 +26,7 @@ class RewardsIntelTask(Collector):
         run.ctx.log.info("intel: refreshes_in=%s locked=%s texts=%s", info.refreshes_in, info.locked,
                          claim.texts)
         if info.locked is not False:
+            run.observe("intel_claim", waiting=True, note="Claim All is locked: nothing to claim yet")
             run.note("Claim All is locked; nothing to claim")
             return
         if not claim.texts or any(t.replace(" ", "").lower() != "claimall" for t in claim.texts):
@@ -38,4 +39,5 @@ class RewardsIntelTask(Collector):
         done = again is not None and (again.claim_all is None or again.locked is True)
         if not done:
             run.verify_failed("intel")
+        run.observe("intel_claim", claimed_add=1, done=done, waiting=False, note="Intel rewards claimed")
         run.note("Intel rewards claimed" + ("" if done else " (not verified: button still armed or screen unread)"))

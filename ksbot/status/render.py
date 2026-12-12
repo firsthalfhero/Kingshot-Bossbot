@@ -249,6 +249,46 @@ def _fold(title: str, summary: str, inner: str) -> str:
             f'<div class="inner">{inner}</div></details>')
 
 
+_CHECK_CLASS = {"done": "ok", "partial": "warn", "pending": "warn", "waiting": "muted",
+                "unknown": "muted", "not automated": "muted"}
+
+
+def _checklist(d: dict) -> str:
+    c = d.get("checklist")
+    if c is None:
+        return ""
+    if (x := _err(c)):
+        return f'<div class="box"><h2>Daily checklist</h2>{x}</div>'
+    now = d["now"]
+    rows = []
+    for r in c["rows"]:
+        count = ""
+        if r["progress"] is not None:
+            count = f'{r["progress"]}' + (f' / {r["target"]}' if r["target"] is not None else "")
+        if r["claimed"]:
+            count += (" &middot; " if count else "") + f'claimed {r["claimed"]}'
+        when = ago(_parse(r["updated"]), now) if r["updated"] else ""
+        rows.append(f'<tr><td>{e(r["label"])}</td><td class="{_CHECK_CLASS.get(r["status"], "muted")}">'
+                    f'{e(r["status"])}</td><td>{count}</td><td class="muted small">{e(when)}'
+                    + (f'<br>{e(r["note"])}' if r["note"] else "") + "</td></tr>")
+    y = c.get("yesterday")
+    yline = (f'<div class="muted small">last day tracked ({e(str(y["day"]))}): {y["done"]} of {y["tracked"]} done</div>'
+             if y and y.get("day") else "")
+    left = until(c["resets_at"], now)
+    return (f'<div class="box"><h2>Daily checklist: {c["done"]} / {c["total"]} done</h2>'
+            f'<div class="muted small">resets at 00:00 UTC ({e(left)}); an unseen goal is "unknown", not a failure</div>'
+            f'<table style="margin-top:6px"><tr><th>goal</th><th>status</th><th>count</th><th>last seen</th></tr>'
+            f'{"".join(rows)}</table>{yline}</div>')
+
+
+def _parse(value):
+    try:
+        d = datetime.fromisoformat(str(value))
+        return d if d.tzinfo else d.astimezone()
+    except ValueError:
+        return None
+
+
 def _policy(d: dict) -> str:
     p = d["policy"]
     if (x := _err(p)):
@@ -375,7 +415,7 @@ def render(d: dict) -> str:
         body = f'<div class="banner red"><span class="dot"></span><div class="big">{e(d["fatal"])}</div></div>'
     else:
         built = d["now"].strftime("%H:%M:%S")
-        body = (_banner(d) + _attention(d) + _doing(d)
+        body = (_banner(d) + _attention(d) + _doing(d) + _checklist(d)
                 + _policy(d) + _recovery(d) + _processes(d) + _prs(d) + _events(d) + _screen()
                 + f'<div class="muted small" style="text-align:center">page built {built}; refreshes itself every minute when nothing is open</div>')
     return (f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'

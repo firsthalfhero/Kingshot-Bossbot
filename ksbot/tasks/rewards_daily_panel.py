@@ -62,6 +62,10 @@ class RewardsDailyPanelTask(Collector):
         if online is None:
             run.note("Online Rewards row not read")
         elif online.claim is None:
+            if online.kind == "timer":
+                run.observe("online_rewards", waiting=True, note="timer running")
+            elif online.kind == "completed" and not online.tick:
+                run.observe("online_rewards", done=True, waiting=False, note="already claimed")
             run.note(f"Online Rewards: {online.kind}, tick={online.tick}; nothing to claim")
         tried: set[str] = set()  # a row is tapped at most once per run, whatever the re-read says
         for _ in range(MAX_MY_REWARDS_CLAIMS):
@@ -80,6 +84,8 @@ class RewardsDailyPanelTask(Collector):
             done = again is not None and (left is None or left.claim is None)
             if not done:
                 run.verify_failed("daily")
+            run.observe("online_rewards" if "online" in _letters(row.label) else "my_rewards",
+                        claimed_add=1, done=True if done else None, waiting=False)
             run.note(f"{row.label} claimed" + ("" if done else " (not verified: tick still there or panel unread)"))
             if again is None:  # the panel is not showing: open the Daily tab again before the next claim
                 frame, again = run.open_daily()
@@ -118,6 +124,7 @@ class RewardsDailyPanelTask(Collector):
             after = run.after_claim(lambda f: screens.identify(f) == Screen.RECRUIT)
             again = P.parse_recruit_screen(after) if after is not None else None
             done = after is not None and (again is None or again.free_button is None)
+            run.observe("recruit", claimed_add=1, done=True if done else None)
             run.note(f"{wanted} free recruit claimed" + ("" if done else " (not verified)"))
         if visited:
             self._restore_town(run)
