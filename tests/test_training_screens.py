@@ -91,7 +91,10 @@ def test_every_native_fixture_is_covered_by_the_regression_table():
            "building_bubble_stable_after_arrow_native", "building_bubble_barracks_after_tick_native",
            "building_menu_range_hand_details_hyphen_native",
            "building_menu_stable_hand_on_train_native", "panel_daily_my_rewards_native",
-           "alliance_help_1_native", "alliance_help_2_native"}
+           "alliance_help_1_native", "alliance_help_2_native",
+           # city camera: real city views (private captures); the first-run pair is named neutrally
+           "camera_run_start_native", "camera_run_lost_native", "inf_1_native", "inf_2_native", "inf_3_native",
+           "inf_4_native", "city_intel_bubble_native", "city_storehouse_bubble_native"}
     assert on_disk - new <= set(PREVIOUS_IDENTIFY), on_disk - new - set(PREVIOUS_IDENTIFY)
 
 

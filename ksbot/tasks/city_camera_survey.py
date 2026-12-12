@@ -4,7 +4,7 @@ Goes to the top-left corner of the town (the map clamps there, so the position i
 the town in a serpentine of small drags, saving a native screenshot at every stop together with the
 measured camera offset from the corner, and finally drags back to where it started. The shots and a
 JSON log (logs/shots/camera-<stamp>.json) are what tools/city_offsets.py turns into private target
-offsets. Ships DISABLED; it is not wired into any other task.
+offsets. Enabled in config.yml (the User approved it); it is not wired into any other task.
 
 Safety layers, in addition to TapGate (plain-city-only drags inside regions.CITY_PAN_SAFE, per-axis
 limit, swipe cap, tap budget, STOP):
