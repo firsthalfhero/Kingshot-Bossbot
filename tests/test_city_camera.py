@@ -771,6 +771,28 @@ def test_survey_that_is_lost_but_recovers_stays_skipped(tmp_path, home):
     assert_only_safe_drags(dev)
 
 
+def test_an_unexpected_error_mid_survey_still_recovers_the_camera(tmp_path, home, monkeypatch):
+    world = make_world(w=720 + 700, h=1280 + 900, seed=11)
+    dev = CamDevice((420, 300), world=world)
+    calls = {"n": 0}
+    real_shot = CS.CityCameraSurveyTask._shot
+
+    def failing_shot(ctx, cam, stamp, report, label, **info):
+        calls["n"] += 1
+        if calls["n"] == 4:  # after several drags
+            raise OSError("disk full")
+        return real_shot(ctx, cam, stamp, report, label, **info)
+
+    monkeypatch.setattr(CS.CityCameraSurveyTask, "_shot", staticmethod(failing_shot))
+    task, res, ctx = run_survey(tmp_path, dev)
+    assert res.status == "failed" and "OSError" in res.notes, res
+    assert abs(dev.cam[0] - 420) <= 70 and abs(dev.cam[1] - 300) <= 70  # the camera was brought back
+    assert not dev.taps and len(dev.swipes) <= 28
+    assert_only_safe_drags(dev)
+    log = json.loads(next((tmp_path / "shots").glob("camera-*.json")).read_text())
+    assert log["recovery"]["recovered"] is True and "OSError" in log["stopped"]
+
+
 def test_every_drag_keeps_its_frames_and_json(tmp_path, home):
     world = make_world(w=720 + 700, h=1280 + 900, seed=11)
     dev = CamDevice((420, 300), world=world)

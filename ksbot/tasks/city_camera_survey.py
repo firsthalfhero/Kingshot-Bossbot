@@ -125,6 +125,10 @@ class CityCameraSurveyTask:
                 log.warning("city camera survey: stopped: %s: %s", type(e).__name__, e)
                 note, status = f"stopped ({type(e).__name__}: {e})", "skipped"
                 report["stopped"] = note
+            except Exception as e:  # noqa: BLE001 - any bug or I/O error must still reach the recovery below
+                log.exception("city camera survey: unexpected error")
+                note, status = f"error ({type(e).__name__}: {e})", "failed"
+                report["stopped"] = note
             finally:
                 self._home(cctx)  # close whatever opened; the camera can only be recovered on the plain city
             if cam is not None:
