@@ -49,6 +49,9 @@ rewards, so a second account becomes possible. Gems are never spent by the bot.
 - [ ] Collect rewards: mail, claimable missions, VIP daily chest, free daily items.
 - [ ] Storehouse: collect on its 1-4 h timer, record the countdown, return then.
 - [ ] Alliance help: give (single tap in the Alliance menu) and ask after each build starts.
+- [ ] City camera (`docs/CITY_CAMERA.md`): drag to a corner, then calibrated drags to reach off-screen buildings (Infirmary,
+      Watchtower bubble, Storehouse). Look-first: the module and the survey task are in, the survey is OFF until the User
+      approves a watched run; then private offsets are written and the infirmary / storehouse / intel tasks use it.
 - [ ] Heal troops in the infirmary (code exists, #15: confirm it runs live and enable it).
 - [ ] Daily missions that need action (kill X, gather Y): needs the world map and the stamina rule (STA-001).
 - [ ] Daily intel missions (kill specific monsters).

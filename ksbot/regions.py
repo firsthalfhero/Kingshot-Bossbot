@@ -135,6 +135,12 @@ CITY_PAN_MAX = 380  # px per axis, per drag
 CITY_PAN_MIN = 80  # the longer axis must be at least this, so a drag never reads as a tap or long press
 CITY_PAN_JITTER = 8
 CITY_PAN_MS = 700
+# The safe rectangle (x0, y0, x1, y1) every city drag must start AND end inside (jitter included); the gate
+# refuses a drag that would leave it. Read off the native city captures: it clears the top bar and the
+# builder card / upgrade button at the top left (to y ~320), the right-hand icon column (x >= ~625, down to
+# y ~490, and the two buttons at y ~920-1085), the left growth-panel tab (x < ~35, search box to x 60), the quest scroll, chat
+# strip and bottom bar (y >= ~1015). The widest drag allowed (CITY_PAN_MAX) lands at x 122..518, y 422..818.
+CITY_PAN_SAFE = (60, 340, 600, 1000)
 
 # --- Daily rewards (side-panel Daily tab, quest window, Intel Mission) -----------------------
 # Only the Intel Mission screen and the quest scroll / compass / World icons have native captures;

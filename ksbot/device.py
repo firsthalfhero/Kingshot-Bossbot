@@ -439,13 +439,13 @@ class TapGate:
         axis, from a fixed safe area (regions.CITY_PAN_*), counted in the tap budget plus the
         per-cycle swipe cap, STOP honoured. Dry-run logs and sends nothing."""
         refusal = self._check_pan(dx, dy)
+        points = None
+        if not refusal:
+            points = self._pan_points(dx, dy)  # the real endpoints (jitter included), checked before sending
+            refusal = self._check_pan_points(points)
         if refusal:
             return self._refuse("pan", refusal, None, reason)
-        cx, cy = R.CITY_PAN_CENTRE
-        j = R.CITY_PAN_JITTER
-        # the finger moves opposite to the view
-        x1, y1 = cx + dx // 2 + self.rng.randint(-j, j), cy + dy // 2 + self.rng.randint(-j, j)
-        x2, y2 = cx - dx // 2 + self.rng.randint(-j, j), cy - dy // 2 + self.rng.randint(-j, j)
+        x1, y1, x2, y2 = points
         if self.live:
             self.log.info("PAN (%d,%d) -> (%d,%d) view moves (%d,%d) (%s)", x1, y1, x2, y2, dx, dy, reason)
             self.device._send_swipe(x1, y1, x2, y2, R.CITY_PAN_MS)
@@ -453,6 +453,23 @@ class TapGate:
             self.log.info("DRY-RUN would pan view (%d,%d) (%s)", dx, dy, reason)
         self.budget.spend_swipe()
         return TapOutcome(self.live, not self.live, None, None)
+
+    def _pan_points(self, dx: int, dy: int) -> tuple[int, int, int, int]:
+        cx, cy = R.CITY_PAN_CENTRE
+        j = R.CITY_PAN_JITTER
+        # the finger moves opposite to the view
+        return (cx + dx // 2 + self.rng.randint(-j, j), cy + dy // 2 + self.rng.randint(-j, j),
+                cx - dx // 2 + self.rng.randint(-j, j), cy - dy // 2 + self.rng.randint(-j, j))
+
+    @staticmethod
+    def _check_pan_points(points: tuple[int, int, int, int]) -> str | None:
+        """Both ends of the drag must lie inside regions.CITY_PAN_SAFE (clear of every UI control)."""
+        x0, y0, x1, y1 = R.CITY_PAN_SAFE
+        x1_, y1_, x2_, y2_ = points
+        for x, y in ((x1_, y1_), (x2_, y2_)):
+            if not (x0 <= x <= x1 and y0 <= y <= y1):
+                return f"pan endpoint ({x}, {y}) outside the safe area {R.CITY_PAN_SAFE}"
+        return None
 
     def _check_pan(self, dx, dy) -> str | None:
         if stop_requested(self.stop_file):

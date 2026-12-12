@@ -15,6 +15,7 @@ _TASKS = (
     ("tech_research", "ksbot.tasks.tech_research", "TechResearchTask"),
     ("auto_join", "ksbot.tasks.auto_join", "AutoJoinTask"),
     ("reward_survey", "ksbot.tasks.reward_survey", "RewardSurveyTask"),
+    ("city_camera_survey", "ksbot.tasks.city_camera_survey", "CityCameraSurveyTask"),
     ("rewards_daily_panel", "ksbot.tasks.rewards_daily_panel", "RewardsDailyPanelTask"),
     ("rewards_quests", "ksbot.tasks.rewards_quests", "RewardsQuestsTask"),
     ("rewards_intel", "ksbot.tasks.rewards_intel", "RewardsIntelTask"),
