@@ -42,6 +42,8 @@ def need(name) -> Frame:
     ("auto_join_running", Screen.AUTO_JOIN),
     ("building_info_sheet", Screen.BUILDING_INFO),
     ("war_rally_auto_joining", Screen.WAR),  # capture carries a gate overlay over the title
+    ("alliance_help_1_native", Screen.ALLIANCE_HELP),  # private capture: requests + Help All + View banner
+    ("alliance_help_2_native", Screen.ALLIANCE_HELP),  # private capture: "No help requests"
 ])
 def test_identify(name, expected):
     assert S.identify(frame(name)) is expected

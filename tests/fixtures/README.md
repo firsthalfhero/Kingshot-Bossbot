@@ -94,3 +94,7 @@ tech_node_popup_short  # node popup with a red (short) cost, if reachable
 tech_node_popup_locked # popup of a locked node
 ```
 Also useful: the Academy bubble when a research finished, and the bar after Help was tapped.
+
+## Alliance Help (private captures, 2026-12-12)
+
+`alliance_help_1_native.png`: the Alliance Help screen with five request rows, the teal `Help All` button and the yellow banner with its `View` button (a purchase upsell: never tapped). `alliance_help_2_native.png`: the same screen, empty state (`No help requests`, no Help All). Both live in `<private-fixtures-location>`; `alliance.png` (above) shows the Help tile. See docs/ALLIANCE_HELP.md.

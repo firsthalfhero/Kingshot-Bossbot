@@ -27,6 +27,8 @@ WITH_HAND = ["building_info_sheet_hand_mill", "building_info_town_center_hand_wa
 # The Stable capture also shows a hand, but its cuff is not detected (a false negative, which is
 # the safe direction: no dismissal is ever offered on a city view anyway).
 HAND_NOT_DETECTED = {"building_bubble_stable_after_arrow_native"}
+# Private captures of the Alliance Help screen (no tutorial hand): the test below pins that.
+NO_HAND = ["alliance_help_1_native", "alliance_help_2_native"]
 HANDLED = {"building_info_sheet_hand_mill": Screen.BUILDING_INFO,
            "upgrade_screen_hand_mill_native": Screen.UPGRADE}
 
@@ -141,3 +143,8 @@ def test_hand_alone_without_a_popup_gives_no_target():
     f = Frame(img, 4, NOW)
     assert S.identify(f) is Screen.HOME
     assert S.parse_dismiss_hand(f) is None
+
+
+@pytest.mark.parametrize("name", NO_HAND)
+def test_no_hand_on_the_alliance_help_captures(name):
+    assert find_tutorial_hand(frame(name).image, S.HAND_POPUP_AREA) is None

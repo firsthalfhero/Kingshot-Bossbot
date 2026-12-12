@@ -58,8 +58,8 @@ class NotAllowlisted(Skip):
 class CollectorGate:
     """Wraps the TapGate: this collector's nav names, LEAVE_NAV and its own claim button names."""
 
-    def __init__(self, gate, nav: frozenset, buttons: frozenset) -> None:
-        self._gate, self._nav, self._buttons = gate, nav | LEAVE_NAV, buttons
+    def __init__(self, gate, nav: frozenset, buttons: frozenset, leave: frozenset = LEAVE_NAV) -> None:
+        self._gate, self._nav, self._buttons = gate, nav | leave, buttons
 
     def _refused(self, what: str) -> TapOutcome:
         log.warning("collector whitelist refused %s", what)
@@ -229,6 +229,7 @@ class Collector:
     name = ""
     NAV: frozenset = frozenset()
     BUTTONS: frozenset = frozenset()
+    LEAVE: frozenset = LEAVE_NAV  # nav names ensure_home may tap on the way home (a task may narrow it)
     # Private templates (ksbot/rewards/private.py) without which the collector can do nothing: a missing
     # one is a quiet, game-independent wait checked before anything touches the device.
     REQUIRED_TEMPLATES: tuple[str, ...] = ()
@@ -264,7 +265,7 @@ class Collector:
             notes = f"waiting: private template {', '.join(missing)} not cut"
             ctx.log.info("%s: %s", self.name, notes)
             return TaskResult("skipped", due, notes)
-        gate = CollectorGate(ctx.gate, self.NAV, self.BUTTONS) if ctx.gate is not None else None
+        gate = CollectorGate(ctx.gate, self.NAV, self.BUTTONS, self.LEAVE) if ctx.gate is not None else None
         sctx = dataclasses.replace(ctx, gate=gate)
         run = Run(self, sctx, ctx.now().strftime("%Y%m%d-%H%M%S"))
         now = ctx.now()

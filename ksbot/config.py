@@ -328,6 +328,13 @@ class RewardsQuestsConfig(RewardCollectorConfig):
 
 
 @dataclass
+class AllianceHelpConfig(RewardCollectorConfig):
+    """alliance_help: Help All on the Alliance Help screen. Ships OFF (never run on the real game)."""
+    interval_hours: int = 3
+    max_claims_per_day: int = 6  # Help All taps per UTC day (at most one per run)
+
+
+@dataclass
 class TasksConfig:
     construction: ConstructionConfig = field(default_factory=ConstructionConfig)
     troop_training: TroopTrainingConfig = field(default_factory=TroopTrainingConfig)
@@ -339,6 +346,7 @@ class TasksConfig:
     rewards_quests: RewardsQuestsConfig = field(default_factory=RewardsQuestsConfig)
     rewards_intel: RewardCollectorConfig = field(default_factory=RewardCollectorConfig)
     rewards_storehouse: RewardCollectorConfig = field(default_factory=RewardCollectorConfig)
+    alliance_help: AllianceHelpConfig = field(default_factory=AllianceHelpConfig)
 
 
 @dataclass
@@ -455,6 +463,8 @@ def config_from_dict(raw: Any, root: Path | None = None) -> Config:
                                     "tasks.rewards_quests"),
             **{name: _section(RewardCollectorConfig, tasks_raw.get(name), f"tasks.{name}")
                for name in ("rewards_intel", "rewards_storehouse")},
+            alliance_help=_section(AllianceHelpConfig, tasks_raw.get("alliance_help"),
+                                   "tasks.alliance_help"),
         ),
         reconnect=_section(ReconnectConfig, raw.get("reconnect"), "reconnect"),
         paths=_section(PathsConfig, raw.get("paths"), "paths"),

@@ -20,6 +20,7 @@ TEMPLATE_NAMES = ("back_arrow", "close_x", "panel_tab_left", "panel_tab_right", 
 
 def _names() -> set[str]:
     """Fixture names (stems) from the explicit tables of the regression tests."""
+    import test_alliance_help as ah
     import test_building_at_camera as bc
     import test_furniture as fu
     import test_hand_dismiss as hd
@@ -30,7 +31,7 @@ def _names() -> set[str]:
 
     names: set[str] = set()
     for table in (tr.PREVIOUS_IDENTIFY, tr.NATIVE, hd.WITH_HAND, hd.HAND_NOT_DETECTED, hd.HANDLED, ts.NATIVE,
-                  ts.ALL_OTHER_IMAGES, bc.BUBBLES, fu.HOUSES, ob.FRAMES, it.HAPPY):
+                  ts.ALL_OTHER_IMAGES, ah.NATIVE, hd.NO_HAND, bc.BUBBLES, fu.HOUSES, ob.FRAMES, it.HAPPY):
         for item in table:
             names.add(Path(str(item)).stem)
     return names

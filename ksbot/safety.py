@@ -16,7 +16,13 @@ BUTTON_ALLOWLIST = frozenset({"Upgrade", "Use", "Replenish All", "Enable", "Rest
                               # reward collectors, approved by the User 2026-12-09: "Claim" only from
                               # rewards_quests, "Claim All" only rewards_intel, "Free" only
                               # rewards_daily_panel (recruit_free; exact-"Free" rule in the parser)
-                              "Claim", "Claim All", "Free"})
+                              "Claim", "Claim All", "Free",
+                              # alliance_help only, approved by the User 2026-12-12: "build alliance
+                              # help ... its in the alliance menu ... There is a menu item called help.
+                              # when you go into that screen it has a CTA 'Help'". The teal "Help All"
+                              # button at the bottom of the Alliance Help screen. Never the yellow
+                              # banner's "View" (a purchase upsell): no parser produces it.
+                              "Help All"})
 
 NAV_TARGETS = frozenset({
     "panel_open_tab", "panel_close_tab", "panel_town_tab", "queue_arrow", "nav_alliance",
@@ -45,6 +51,9 @@ NAV_TARGETS = frozenset({
     "panel_daily_tab", "quest_scroll", "quest_tab_growth", "quest_tab_daily",
     "intel_compass", "daily_recruit_arrow", "my_rewards_claim", "storehouse_bubble",
     "world_button",
+    # User, 2026-12-12 (quote above): the "Help" tile of the Alliance screen's menu grid, only for
+    # alliance_help. Opens the Alliance Help screen; nothing is claimed or spent by tapping it.
+    "alliance_help_tile",
 })
 
 # Matched case-insensitively against every token. Leading \b on short words avoids
