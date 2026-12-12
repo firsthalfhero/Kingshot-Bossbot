@@ -3,7 +3,8 @@
 
 # Remote notification of the supervisor's reports: the supervisor runs `ssh <ssh_host> <command>`.
 # Both keys are required; `{msg}` in the command is replaced by the report text (plain ASCII).
-# Without them no notification is sent (the supervisor logs that once).
+# The supervisor and the watchdog (found-down alerts) both use it. Without them no notification is sent
+# (logged once).
 notify:
   ssh_host: "<notify-ssh-host>"
   command: "<remote shell command that delivers the message, containing {msg}>"

@@ -102,6 +102,13 @@ def skip_when_image_fixture_absent(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_supervisor_log(tmp_path_factory, monkeypatch):
+    """Tests that run supervisor.main() must not write to the checkout's logs/supervisor.log, which the watchdog
+    reads as evidence. Tests load supervisor.py afresh, so the path is set through the environment."""
+    monkeypatch.setenv("KSBOT_SUPERVISOR_LOG", str(tmp_path_factory.mktemp("suplog") / "supervisor.log"))
+
+
+@pytest.fixture(autouse=True)
 def isolated_lock_dir(tmp_path_factory, monkeypatch):
     """Lock files go to a temporary folder, never into the real %LOCALAPPDATA% (or a local.yml override)."""
     from ksbot import lock

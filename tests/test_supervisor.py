@@ -47,10 +47,12 @@ def test_status_line_survives_a_missing_state_file(tmp_path, monkeypatch):
 
 def test_message_survives_the_ascii_filter_and_fits_the_cap():
     import re
+
+    from ksbot import alerts
     msg = sup.describe_exit(0, True, "x", "a; b")
     clean = re.sub(r"[^A-Za-z0-9 .,:;()/%+=_-]", " ", msg)
     clean = re.sub(r"\s+", " ", clean).strip()
-    assert "delete the file STOP" in clean and len(clean) <= sup.MAX_NOTIFY_CHARS
+    assert "delete the file STOP" in clean and len(clean) <= alerts.MAX_NOTIFY_CHARS
 
 
 def test_the_supervisor_owns_the_status_page_and_stops_unmanaged_copies_first(monkeypatch):
@@ -164,3 +166,74 @@ def test_priority_is_untouched_outside_windows(monkeypatch):
     monkeypatch.setattr(sup.sys, "platform", "linux")
     monkeypatch.setattr(sup, "_win_dlls", lambda: pytest.fail("called outside Windows"))
     sup.restore_normal_priority()
+
+
+# ---- the evidence log (logs/supervisor.log)
+
+@pytest.fixture
+def evidence(tmp_path, monkeypatch):
+    monkeypatch.setenv(sup.SUPERVISOR_LOG_ENV, str(tmp_path / "logs" / "supervisor.log"))
+    return tmp_path / "logs" / "supervisor.log"
+
+
+def test_log_event_appends_timestamped_lines_and_never_raises(evidence, tmp_path, monkeypatch):
+    sup.log_event("first")
+    sup.log_event("second")
+    lines = evidence.read_text(encoding="utf-8").splitlines()
+    assert [l[20:] for l in lines] == ["first", "second"] and lines[0][4] == "-"
+    evidence.unlink()
+    evidence.mkdir()  # a folder where the file should be
+    sup.log_event("lost")  # must not raise
+    monkeypatch.setenv(sup.SUPERVISOR_LOG_ENV, str(tmp_path / "file" / "x" / "supervisor.log"))
+    (tmp_path / "file").write_text("not a folder")
+    sup.log_event("lost too")
+
+
+def test_end_logs_the_reason_and_returns_the_code(evidence):
+    assert sup.end("the bot exited; no auto-restart", 3) == 3
+    assert evidence.read_text(encoding="utf-8").endswith("ending: the bot exited; no auto-restart (exit code 3)\n")
+
+
+def test_ancestry_lists_the_parents_and_survives_failures(monkeypatch):
+    seen = {}
+
+    class Done:
+        stdout = "100 python.exe\n 50   node.exe \n\n"
+
+    def fake_run(cmd, **kw):
+        seen.update(kw)
+        return Done()
+
+    monkeypatch.setattr(sup.sys, "platform", "win32")
+    monkeypatch.setattr(sup.subprocess, "run", fake_run)
+    assert sup.ancestry(100) == "100 python.exe <- 50 node.exe"
+    assert seen["timeout"] <= 30 and "creationflags" in seen  # bounded, and no console window
+
+    def boom(*a, **k):
+        raise OSError("no powershell")
+
+    monkeypatch.setattr(sup.subprocess, "run", boom)
+    assert sup.ancestry(100).startswith("unknown")
+    monkeypatch.setattr(sup.sys, "platform", "linux")
+    assert sup.ancestry(100).startswith("unknown")
+
+
+def test_an_uncaught_error_leaves_an_ending_line_and_propagates(evidence, monkeypatch):
+    def boom():
+        raise RuntimeError("it broke")
+
+    monkeypatch.setattr(sup, "_main", boom)
+    with pytest.raises(RuntimeError):
+        sup.main()
+    assert "ending: uncaught RuntimeError: it broke" in evidence.read_text(encoding="utf-8")
+
+
+def test_a_refused_second_start_is_logged_without_a_start_line(evidence, tmp_path, monkeypatch):
+    from ksbot.lock import InstanceLock
+    path = tmp_path / "held.lock"
+    monkeypatch.setattr(sup, "SUPERVISOR_LOCK", path)
+    monkeypatch.setattr(sup, "ROOT", tmp_path)
+    with InstanceLock(path, "supervisor"):
+        assert sup._main() == sup.EXIT_ALREADY_RUNNING
+    text = evidence.read_text(encoding="utf-8")
+    assert "refused: another supervisor is already running" in text and "start pid" not in text

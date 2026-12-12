@@ -33,28 +33,33 @@ def test_missing_key_or_bad_values_disable_notifications(tmp_path):
         assert notify_settings(write(tmp_path, body)) is None, body
 
 
-def test_supervisor_sends_nothing_without_settings_and_logs_once(monkeypatch, capsys):
-    spec = importlib.util.spec_from_file_location("supervisor_ls", ROOT / "supervisor.py")
-    sup = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sup)
+def test_notify_sends_nothing_without_settings_and_logs_once(monkeypatch, capsys):
+    from ksbot import alerts
     calls = []
-    monkeypatch.setattr(sup, "notify_settings", lambda: None)
-    monkeypatch.setattr(sup.subprocess, "run", lambda *a, **k: calls.append(a))
-    sup.notify("one")
-    sup.notify("two")
+    monkeypatch.setattr(alerts, "_notify_off_logged", False)
+    monkeypatch.setattr(alerts, "notify_settings", lambda: None)
+    monkeypatch.setattr(alerts.subprocess, "run", lambda *a, **k: calls.append(a))
+    alerts.notify("one")
+    alerts.notify("two")
     assert calls == []
     assert capsys.readouterr().out.count("notifications are off") == 1
 
 
-def test_supervisor_runs_ssh_with_the_configured_host_and_command(monkeypatch):
-    spec = importlib.util.spec_from_file_location("supervisor_ls2", ROOT / "supervisor.py")
+def test_notify_runs_ssh_with_the_configured_host_and_command(monkeypatch):
+    from ksbot import alerts
+    calls = []
+    monkeypatch.setattr(alerts, "notify_settings", lambda: ("h", "say {msg}"))
+    monkeypatch.setattr(alerts.subprocess, "run", lambda argv, **k: calls.append(argv))
+    alerts.notify("hello")
+    assert calls == [["ssh", "h", "say Kingshot bot: hello"]]
+
+
+def test_the_supervisor_sends_through_ksbot_alerts():
+    from ksbot import alerts
+    spec = importlib.util.spec_from_file_location("supervisor_ls", ROOT / "supervisor.py")
     sup = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sup)
-    calls = []
-    monkeypatch.setattr(sup, "notify_settings", lambda: ("h", "say {msg}"))
-    monkeypatch.setattr(sup.subprocess, "run", lambda argv, **k: calls.append(argv))
-    sup.notify("hello")
-    assert calls == [["ssh", "h", "say Kingshot bot: hello"]]
+    assert sup.notify is alerts.notify
 
 
 def test_recovery_window_title_present_and_missing(tmp_path):
